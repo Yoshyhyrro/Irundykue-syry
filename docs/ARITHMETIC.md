@@ -13,6 +13,10 @@
 4. `-11` is used for checked arithmetic only. A wraparound operation never raises
    it.
 
+The decisions are written down as code in `src/Irundykue/Types/Integer.idr` and
+`src/Irundykue/Typed.idr`, where the Idris compiler checks the properties of the
+wraparound and the checked operations.
+
 ## Consequence for the recovery value
 
 A wrapping cell is a residue modulo `2^w` that forgets the size
