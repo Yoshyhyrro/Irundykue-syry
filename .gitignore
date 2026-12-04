@@ -28,3 +28,4 @@
 fix.bash
 init.bash
 forth_file_Insert.bash
+configuration_file_Generate.bash
