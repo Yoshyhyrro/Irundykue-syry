@@ -70,6 +70,7 @@ make and bash; `make help` lists the targets.
 | `make test`           | Run the golden-output tests in `test/`                                       |
 | `make dist`           | Assemble `dist/irundykue-syry-VERSION.tar.gz` with its checksums             |
 | `make errors-check`   | Check `lib/errors.irundykue` against the Idris taxonomy                      |
+| `make host-check`     | Run the tests named in `test/HOST` with gforth (`REQUIRE_HOST=1`: fail if it is missing) |
 | `make diagram`        | Render `docs/ARCHITECTURE.dot` to SVG (needs Graphviz)                       |
 | `make premerge`       | Check what must be right before merging into main                            |
 | `make clean`          | Remove test results, images and the bundle (`distclean` also removes more)   |
@@ -121,16 +122,31 @@ which counts as an error, once it passes, so the list cannot go stale. Failures
 of the setup itself (QEMU missing, no boot banner, timeout) are never hidden by
 `XFAIL`.
 
-`test/neuron.tatatina` is listed in `test/XFAIL` for now: its expected output is
-written down in `test/neuron.expected`, but the kernel only echoes the source
-until the interpreter exists.
+`test/neuron.tatatina` and `test/cap.tatatina` are listed in `test/XFAIL` for now:
+their expected output is written down in `test/neuron.expected` and
+`test/cap.expected`, but the kernel only echoes the source until the interpreter
+exists.
+
+A file `NAME.needs` lists the files that a test depends on: one path per line,
+relative to the repository root, `#` starts a comment. The runner inserts them in
+that order before the test, so a test can use the definitions of `lib/` instead
+of copying them. A path that does not exist is a failure of the setup, which
+`XFAIL` does not hide. `test/cap.needs` lists `lib/cap.irundykue`.
+
+A file named `HOST` in the test directory lists the tests that a host Forth can
+run. `make host-check` runs them with gforth (`test/host/gforth-shim.4th` stands
+in for `CO-EXECUTE`) and compares the output with `NAME.expected`. It needs no
+kernel, so it checks the words and the expected output while the interpreter does
+not exist; it does not show that the kernel agrees. Without gforth the target is
+skipped, and `REQUIRE_HOST=1` turns that into an error (CI sets it).
 
 ### Release bundle
 
 `make dist` builds the kernel, generates `project.syryaml` and writes
 `dist/irundykue-syry-VERSION.tar.gz` (and its `.sha256`). The bundle holds the
 kernel (`.elf` and `.bin`), `project.syryaml`, `LICENSE`, `README.md`, the
-`Makefile`, the tests, a generated launcher `irundykue` and `SHA256SUMS`. The
+`Makefile`, the tests, the library files of `lib/`, a generated launcher `irundykue`
+and `SHA256SUMS`. The
 build stops if `LICENSE` is missing, because BSD-3-Clause asks binary
 distributions to carry it.
 
@@ -350,6 +366,7 @@ src/arch/aarch64/boot.S               Reset entry: CPACR_EL1, VBAR_EL1, stacks
 src/arch/aarch64/vectors.S            EL1 exception vector table and recovery handler
 src/arch/aarch64/linker.ld            Memory map for the QEMU virt machine
 lib/errors.irundykue                  Names, range predicates and messages of the THROW codes
+lib/cap.irundykue                     Capped numbers: UMOD, CAP and CAPPED-BIG? (size bit and residue)
 generated/                            Output of irundykue-gen (git-ignored)
 .cache/                               Build cache of the manifest generator (git-ignored)
 docs/EXCEPTIONS.md                    THROW codes of the dialect (scope v1)
@@ -357,13 +374,15 @@ docs/ARITHMETIC.md                    Arithmetic of the dialect (wraparound, che
 docs/NANDUTI.md                       Specification of the .nanduti dialect
 docs/ARCHITECTURE.dot                 Architecture diagram (render with make diagram)
 docs/REFERENCES.md                    Design background and upstream correspondence
-test/                                 Golden-output tests: NAME.tatatina, NAME.expected, XFAIL
+test/                                 Golden-output tests: NAME.tatatina, NAME.expected, NAME.needs, XFAIL, HOST
+test/host/gforth-shim.4th             Stand-in for CO-EXECUTE on gforth (host-check only)
 ```
 
 ## Continuous integration
 
-The workflow in `.github/workflows/ci.yml` runs on pushes to `main` and to `feature/**`
-branches, on pull requests to `main`, and on manual dispatch. It:
+The workflow in `.github/workflows/ci.yml` runs on pushes to `main` and to `feature/**`,
+`bugfix/**` and `hotfix/**` branches, on pull requests to `main`, and on manual
+dispatch. The job `verify-and-build`:
 
 1. installs QEMU, Chez Scheme and GMP, and sets up Zig (pinned to 0.17.0);
 2. builds Idris 2 from source (cached) and type-checks the package;
@@ -376,6 +395,10 @@ branches, on pull requests to `main`, and on manual dispatch. It:
 7. uploads `irundykue-syry.elf` and `irundykue-syry.bin` as artifacts.
 
 On pull requests the workflow also runs `make premerge`.
+
+A second job, `host-forth-check`, installs gforth and runs `make host-check`. It
+does not wait for the Idris 2 bootstrap, and while the kernel does not interpret
+Forth it is the only check that the words of `lib/` and the expected output agree.
 
 The workflow calls only tracked files: `make` targets, `zig build` and
 `idris2`. Local helper scripts are not needed by CI.
