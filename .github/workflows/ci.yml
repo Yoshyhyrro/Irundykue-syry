@@ -14,7 +14,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v4
 
       - name: Install System Dependencies
         run: |
@@ -28,13 +28,13 @@ jobs:
       # build.zig targets the Zig 0.15+ build API and was verified with 0.17.0.
       # Keep this pin in sync with the version used locally.
       - name: Setup Zig
-        uses: mlugg/setup-zig@v2.2.1
+        uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0
 
       - name: Setup Idris 2 Cache
         id: cache-idris2
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@v4
         with:
           path: ~/.idris2
           key: idris2-v0.8.0-chezscheme
@@ -132,7 +132,7 @@ jobs:
 
       - name: Upload Release Bundle
         if: hashFiles('configuration_file_Generate.idr') != ''
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@v4
         with:
           name: irundykue-syry-dist
           path: |
@@ -141,7 +141,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Kernel Artifacts
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@v4
         with:
           name: irundykue-baremetal-binaries
           path: |
@@ -158,7 +158,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v4
 
       - name: Install gforth
         run: |
