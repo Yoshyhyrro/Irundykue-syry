@@ -237,7 +237,7 @@ test-list: ## List the tests
 # ---------------------------------------------------------------------------
 
 HOST_FORTH   ?= gforth
-HOST_SHIM    ?= $(TEST_DIR)/host/gforth-shim.4th
+HOST_SHIM    ?= $(TEST_DIR)/gforth-shim.4th
 REQUIRE_HOST ?=
 
 .PHONY: host-check
@@ -304,6 +304,8 @@ premerge: ## Check what must be right in the repository before merging into main
 	for f in LICENSE README.md Makefile '$(GEN_SRC)' irundykue.ipkg build.zig '$(ERRORS_FILE)' docs/EXCEPTIONS.md docs/REFERENCES.md .github/workflows/ci.yml; do \
 	  if [ -f "$$f" ]; then pass "$$f exists"; else fail "$$f is missing" "create $$f and add it to git"; fi; \
 	done; \
+	clash=$$({ git ls-files -c -o --exclude-standard; git ls-files -d; } 2>/dev/null | sort | uniq -u | grep -v '^[.]cache/' | awk '{ n = split($$0, a, "/"); p = ""; for (i = 1; i <= n; i++) { p = (p == "" ? a[i] : p "/" a[i]); k = tolower(p); kind[k] = kind[k] (i < n ? "d" : "f"); if (!((k, p) in seen)) { seen[k, p] = 1; names[k] = names[k] " " p } } } END { for (k in kind) if (kind[k] ~ /d/ && kind[k] ~ /f/ || split(names[k], b, " ") > 1) print names[k] }'); \
+	if [ -z "$$clash" ]; then pass "no two paths differ only by case, and none is both a file and a directory"; else fail "paths that clash on a case-insensitive file system (Windows, macOS):" "rename one of them"; echo "$$clash" | sed 's/^/         /'; fi; \
 	echo "== helper scripts"; \
 	refs=$$(grep -n -E 'forth_file_Inser[t]|configuration_file_Generate\.bas[h]|init\.bas[h]|fix\.bas[h]|bash \.?/?irundyku[e]' README.md Makefile docs/*.md docs/*.dot .github/workflows/*.yml 2>/dev/null || true); \
 	if [ -z "$$refs" ]; then pass "no reference to the local helper scripts"; else fail "reference to a local helper script:" "remove the reference; the make targets replace the scripts"; echo "$$refs" | sed 's/^/         /'; fi; \
