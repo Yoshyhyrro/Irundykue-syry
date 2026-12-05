@@ -1,4 +1,4 @@
 # Tests that a host Forth (gforth) can run: they use standard words and
-# CO-EXECUTE, for which test/host/gforth-shim.4th supplies a stand-in.
+# CO-EXECUTE, for which test/gforth-shim.4th supplies a stand-in.
 # "make host-check" runs them and compares the output with NAME.expected.
 cap
