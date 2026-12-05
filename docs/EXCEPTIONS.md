@@ -34,7 +34,7 @@ with the Idris module. This document must be updated together with both.
 | `-2` | `AbortWithMessage` | `ERR-ABORT-MESSAGE` | ABORT"                                          | the word `ABORT"`                                      | the interpreter exists                       |
 | `-8` | `DictionaryOverflow` | `ERR-DICT-OVERFLOW` | dictionary overflow                             | allocation beyond the reserved dictionary region       | the dictionary exists                        |
 | `-9` | `TranslationAbort` | `ERR-INVALID-ADDRESS` | invalid memory address                          | a data abort, absorbed by `CO-EXECUTE` or thrown       | the MMU is configured (`boot.S` does not yet)|
-| `-10` | `DivByZeroResidue` | `ERR-DIV-BY-ZERO` | division by zero                                | an explicit divisor test in `/` (AArch64 `SDIV` does not trap) | the word `/` exists                  |
+| `-10` | `DivByZeroResidue` | `ERR-DIV-BY-ZERO` | division by zero                                | an explicit divisor test in every division word of the core set: `/`, `MOD`, `/MOD`, `*/`, `*/MOD`, `FM/MOD`, `SM/REM`, `UM/MOD` (AArch64 `SDIV` and `UDIV` do not trap) | a division word exists (`/` first) |
 | `-11` | `ContractionDefect` | `ERR-RESULT-RANGE` | result out of range                             | a checked arithmetic operation whose result is out of range (`docs/ARITHMETIC.md`) | checked arithmetic exists |
 | `-20` | `ReadOnlyFault` | `ERR-READ-ONLY` | write to a read-only location                   | a permission fault                                     | page tables exist                            |
 | `-23` | `AlignmentFault` | `ERR-ALIGNMENT` | address alignment exception                     | an alignment fault                                     | alignment checking is enabled                |
@@ -58,6 +58,23 @@ Notes on single codes:
   32-bit lanes). It is not a statement about kernel dimensions: upstream, the
   kernels of single seeds `e_i + e_j` on `CD 4` have dimension 4 and at levels 5
   and 6 multiples of 4, but intersecting two seeds gives dimension 2 or 0.
+
+## Derived words
+
+A word that is defined from other words raises no code of its own: it raises what the
+words in its definition raise. The table lists the words of `lib/cap.irundykue`,
+which `test/cap.tatatina` tests.
+
+| Word          | Codes it can raise | Reason                                                                 |
+|---------------|--------------------|------------------------------------------------------------------------|
+| `UMOD`        | `-10`              | the divisor is zero and `UM/MOD` throws. The high cell of the dividend is 0, so the quotient always fits and `-11` does not arise. |
+| `CAP`         | `-10`              | the modulus `m` is zero. For every other `m` the result is at most `x` (it is `x` if `x < m`, and `x mod m + m <= x` otherwise), so it always fits: the final `+` does not wrap around and `-11` does not arise. |
+| `CAPPED-BIG?` | none               | a comparison only.                                                     |
+
+`CAP` therefore needs no new code, and `lib/errors.irundykue` and the Idris module are
+unchanged. A bounded frontier that is built on these words would need a code for a full
+frontier and one for an empty frontier. None is defined in this version. The standard
+has `-3` and `-4` for stack overflow and underflow, which are not generated (see below).
 
 ## Not generated
 
