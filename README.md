@@ -134,7 +134,7 @@ of copying them. A path that does not exist is a failure of the setup, which
 `XFAIL` does not hide. `test/cap.needs` lists `lib/cap.irundykue`.
 
 A file named `HOST` in the test directory lists the tests that a host Forth can
-run. `make host-check` runs them with gforth (`test/host/gforth-shim.4th` stands
+run. `make host-check` runs them with gforth (`test/gforth-shim.4th` stands
 in for `CO-EXECUTE`) and compares the output with `NAME.expected`. It needs no
 kernel, so it checks the words and the expected output while the interpreter does
 not exist; it does not show that the kernel agrees. Without gforth the target is
@@ -375,7 +375,7 @@ docs/NANDUTI.md                       Specification of the .nanduti dialect
 docs/ARCHITECTURE.dot                 Architecture diagram (render with make diagram)
 docs/REFERENCES.md                    Design background and upstream correspondence
 test/                                 Golden-output tests: NAME.tatatina, NAME.expected, NAME.needs, XFAIL, HOST
-test/host/gforth-shim.4th             Stand-in for CO-EXECUTE on gforth (host-check only)
+test/gforth-shim.4th                  Stand-in for CO-EXECUTE on gforth (host-check only)
 ```
 
 ## Continuous integration
