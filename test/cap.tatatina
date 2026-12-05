@@ -4,12 +4,12 @@
 \ ==============================================================================
 \
 \ Status
-\   A table of finite instances, not a proof. The definitions below are tested
-\   here, in this file, because the test runner inserts one file per test. They
-\   are candidates for lib/cap.irundykue; moving them needs a way to list the
-\   files that a test depends on, which the runner does not have yet. The
-\   expected output is in test/cap.expected, and the test is listed in
-\   test/XFAIL until the interpreter exists.
+\   A table of finite instances, not a proof. The words under test, UMOD, CAP
+\   and CAPPED-BIG?, are in lib/cap.irundykue, which test/cap.needs lists: the
+\   runner inserts that file before this one. The expected output is in
+\   test/cap.expected. "make host-check" runs the test with gforth and
+\   compares the output; "make test" runs it in the kernel, where it is listed
+\   in test/XFAIL until the interpreter exists.
 \
 \ What is tested
 \   CappedResidue.agda defines, for a modulus M = n + 1 on the natural numbers,
@@ -22,13 +22,8 @@
 \   else. They are not a derivation of the Agda statements for machine cells.
 \
 \ Domain and errors
-\   A cell is read as an unsigned number below 2^64, so U< and UM/MOD are used.
-\   - M = 0: UM/MOD divides by zero and throws -10 (docs/EXCEPTIONS.md). This
-\     is the only code that CAP can raise.
-\   - Every other M, as an unsigned cell, is valid, and so is every x. For
-\     x >= M the result x mod M + M is at most x, so it always fits in a cell
-\     and -11 never arises. No wraparound happens in CAP itself.
-\   - The test prints cells with ., that is, as signed numbers.
+\   See lib/cap.irundykue. M = 0 throws -10, which is the only code that the
+\   words can raise. The test prints cells with ., that is, as signed numbers.
 \   The size bit is the only information that CAP adds to the residue. The
 \   recovery value of test/neuron.tatatina does not use it (docs/ARITHMETIC.md).
 \
@@ -40,35 +35,7 @@
 \   wraparound of a cell, and it does not cover division.
 
 \ ------------------------------------------------------------------------------
-\ 1. Words under test
-\ ------------------------------------------------------------------------------
-
-\ Unsigned remainder. u2 = 0 throws -10 (division by zero).
-\ The high cell of the dividend is 0, so the quotient always fits.
-\ Stack: ( u1 u2 -- u3 )
-: UMOD
-  0 SWAP UM/MOD DROP
-;
-
-\ cap, as in CappedResidue.agda. M = 0 throws -10.
-\ Stack: ( m x -- y )
-: CAP
-  2DUP SWAP U<          \ ( m x flag ), flag is true when x < m
-  IF
-    NIP                 \ x < m: the number itself
-  ELSE
-    OVER UMOD +         \ x >= m: x mod m + m
-  THEN
-;
-
-\ The size bit: true when x >= m.
-\ Stack: ( m x -- flag )
-: CAPPED-BIG?
-  SWAP U< 0=
-;
-
-\ ------------------------------------------------------------------------------
-\ 2. Helpers of the test
+\ 1. Helpers of the test
 \ ------------------------------------------------------------------------------
 
 \ cap with M = 4, the instance of the Agda file.
@@ -91,7 +58,7 @@
 ;
 
 \ ------------------------------------------------------------------------------
-\ 3. Execution Stream and Deterministic Test Harness
+\ 2. Execution Stream and Deterministic Test Harness
 \ ------------------------------------------------------------------------------
 
 \ Each test prints its values one by one, in the order of the comment.
