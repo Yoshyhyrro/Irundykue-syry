@@ -97,7 +97,9 @@ run_test() { \
   xfail=0; \
   if [ -f '$(TEST_DIR)/XFAIL' ] && sed 's/[#].*//; s/^[[:space:]]*//; s/[[:space:]]*$$//' '$(TEST_DIR)/XFAIL' | grep -qx -- "$$name"; then xfail=1; fi; \
   if [ ! -f "$$golden" ]; then printf 'FAIL\t%s\tno %s.expected\n' "$$name" "$$name" > "$$sf"; return 0; fi; \
-  if ! make_image "$$dir/$$name.img" "$$src" 2> "$$dir/$$name.err"; then printf 'FAIL\t%s\tcould not build the insertion image\n' "$$name" > "$$sf"; cat "$$dir/$$name.err" >> "$$sf"; return 0; fi; \
+  needs=''; nf='$(TEST_DIR)'/$$name.needs; \
+  if [ -f "$$nf" ]; then needs=$$(sed 's/[#].*//; s/^[[:space:]]*//; s/[[:space:]]*$$//' "$$nf" | awk 'NF'); fi; \
+  if ! make_image "$$dir/$$name.img" $$needs "$$src" 2> "$$dir/$$name.err"; then printf 'FAIL\t%s\tcould not build the insertion image\n' "$$name" > "$$sf"; cat "$$dir/$$name.err" >> "$$sf"; return 0; fi; \
   rc=0; qemu_run "$$dir/$$name.img" > "$$dir/$$name.raw" 2> "$$dir/$$name.err" || rc=$$?; \
   if [ $$rc -ne 0 ]; then printf 'FAIL\t%s\tthe run ended with status %s\n' "$$name" "$$rc" > "$$sf"; tail -n 5 "$$dir/$$name.err" >> "$$sf"; return 0; fi; \
   if ! tr -d '\r' < "$$dir/$$name.raw" | grep -q '$(BANNER)'; then printf 'FAIL\t%s\tno boot banner in the output\n' "$$name" > "$$sf"; return 0; fi; \
@@ -228,6 +230,46 @@ test-list: ## List the tests
 	@for t in $(TESTS); do echo "$(TEST_DIR)/$$t.tatatina"; done
 
 # ---------------------------------------------------------------------------
+# Host check: the tests named in $(TEST_DIR)/HOST are run by a host Forth (gforth)
+# and compared with NAME.expected. Unlike "make test" it needs no kernel, so it
+# checks the words and the expected output while the interpreter does not exist.
+# It says nothing about the kernel. $(HOST_SHIM) stands in for CO-EXECUTE.
+# ---------------------------------------------------------------------------
+
+HOST_FORTH   ?= gforth
+HOST_SHIM    ?= $(TEST_DIR)/host/gforth-shim.4th
+REQUIRE_HOST ?=
+
+.PHONY: host-check
+host-check: ## Run the tests named in test/HOST with gforth (REQUIRE_HOST=1: fail if gforth is missing)
+	@set -eu; \
+	if ! command -v '$(HOST_FORTH)' >/dev/null 2>&1; then \
+	  if [ -n '$(REQUIRE_HOST)' ]; then echo "error: $(HOST_FORTH) not found" >&2; exit 1; fi; \
+	  echo "skip: $(HOST_FORTH) not found (REQUIRE_HOST=1 makes this an error)"; exit 0; \
+	fi; \
+	[ -f '$(TEST_DIR)/HOST' ] || { echo "error: $(TEST_DIR)/HOST not found" >&2; exit 1; }; \
+	[ -f '$(HOST_SHIM)' ] || { echo "error: $(HOST_SHIM) not found" >&2; exit 1; }; \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; failed=0; passed=0; \
+	for name in $$(sed 's/[#].*//' '$(TEST_DIR)/HOST' | awk 'NF {print $$1}'); do \
+	  src='$(TEST_DIR)'/$$name.tatatina; golden='$(TEST_DIR)'/$$name.expected; nf='$(TEST_DIR)'/$$name.needs; \
+	  needs=''; if [ -f "$$nf" ]; then needs=$$(sed 's/[#].*//; s/^[[:space:]]*//; s/[[:space:]]*$$//' "$$nf" | awk 'NF'); fi; \
+	  : > "$$tmp/$$name.fs"; missing=''; \
+	  for f in '$(HOST_SHIM)' $$needs "$$src" "$$golden"; do [ -f "$$f" ] || missing="$$missing $$f"; done; \
+	  if [ -n "$$missing" ]; then echo "FAIL   $$name (not found:$$missing)"; failed=$$((failed + 1)); continue; fi; \
+	  for f in '$(HOST_SHIM)' $$needs "$$src"; do tr -d '\r' < "$$f" >> "$$tmp/$$name.fs"; printf '\n' >> "$$tmp/$$name.fs"; done; \
+	  printf 'bye\n' >> "$$tmp/$$name.fs"; \
+	  $(TIMEOUT_PREFIX) '$(HOST_FORTH)' "$$tmp/$$name.fs" < /dev/null 2>&1 | tr -d '\r' | sed 's/[[:space:]]*$$//' > "$$tmp/$$name.actual" || true; \
+	  sed 's/[[:space:]]*$$//' "$$golden" > "$$tmp/$$name.golden"; \
+	  if diff -u --label "$$name.expected" --label "$$name ($(HOST_FORTH))" "$$tmp/$$name.golden" "$$tmp/$$name.actual"; then \
+	    echo "PASS   $$name (host)"; passed=$$((passed + 1)); \
+	  else \
+	    echo "FAIL   $$name (host): output differs"; failed=$$((failed + 1)); \
+	  fi; \
+	done; \
+	printf '\n%d passed, %d failed (host Forth: %s)\n' $$passed $$failed '$(HOST_FORTH)'; \
+	[ $$failed -eq 0 ] && [ $$passed -gt 0 ]
+
+# ---------------------------------------------------------------------------
 # Error codes: lib/errors.irundykue must agree with the Idris taxonomy
 # ---------------------------------------------------------------------------
 
@@ -287,6 +329,17 @@ premerge: ## Check what must be right in the repository before merging into main
 	for t in $(TEST_DIR)/*.tatatina; do \
 	  if [ -f "$${t%.tatatina}.expected" ]; then pass "$$t has an .expected file"; else fail "$$t has no .expected file" "add $${t%.tatatina}.expected"; fi; \
 	done; \
+	for t in $(TEST_DIR)/*.needs; do \
+	  [ -f "$$t" ] || continue; \
+	  for p in $$(sed 's/[#].*//' "$$t" | awk 'NF {print $$1}'); do \
+	    if [ -f "$$p" ]; then pass "$$t: $$p exists"; else fail "$$t names $$p, which does not exist" "fix the path or remove it from $$t"; fi; \
+	  done; \
+	done; \
+	if [ -f '$(TEST_DIR)/HOST' ]; then \
+	  for n in $$(sed 's/[#].*//' '$(TEST_DIR)/HOST' | awk 'NF {print $$1}'); do \
+	    if [ -f "$(TEST_DIR)/$$n.tatatina" ] && [ -f "$(TEST_DIR)/$$n.expected" ]; then pass "HOST entry $$n has a test and an .expected file"; else fail "HOST entry $$n has no test or no .expected file" "remove $$n from $(TEST_DIR)/HOST or add the files"; fi; \
+	  done; \
+	fi; \
 	echo "== error codes"; \
 	if $(MAKE) --no-print-directory errors-check >/dev/null 2>&1; then pass "errors.irundykue agrees with the taxonomy"; else fail "make errors-check fails" "run make errors-check and make lib/errors.irundykue agree with Taxonomy.idr"; fi; \
 	echo "== git"; \
@@ -317,6 +370,7 @@ dist: kernel project.syryaml ## Assemble the release bundle in dist/
 	rm -rf "$$dir" "dist/$$name.tar.gz"; mkdir -p "$$dir"; \
 	cp $(KERNEL_BUILT) $(KERNEL_BIN) project.syryaml LICENSE README.md Makefile "$$dir/"; \
 	if [ -d '$(TEST_DIR)' ]; then cp -R '$(TEST_DIR)' "$$dir/$(TEST_DIR)"; fi; \
+	if [ -d lib ]; then cp -R lib "$$dir/lib"; fi; \
 	{ printf '%s\n' '#!/bin/sh' '# Generated by "make dist": run Forth source files in the kernel under QEMU.' \
 	    'here=$$(cd "$$(dirname "$$0")" && pwd)' 'files=' 'for f in "$$@"; do' \
 	    '  case "$$f" in /*) ;; *) f="$$PWD/$$f" ;; esac' '  files="$$files $$f"' 'done' \
