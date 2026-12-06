@@ -85,3 +85,29 @@ and search-order codes. The standard allows a system not to throw on these
 conditions (section 9.4.1.1 asks for the behaviour to be documented). The
 behaviour of the system for these conditions is not specified in this version. The
 arithmetic that produces `-11`, and what else is left open, is in `docs/ARITHMETIC.md`.
+
+## Not implemented yet
+
+`src/Irundykue/Typed.idr` is the specification of `CO-EXECUTE`. The exception path in
+`src/arch/aarch64/vectors.S` (`sync_handler`) is a prototype, and the two disagree in the
+four points below. `make test` does not show the differences yet: the kernel does not
+interpret Forth, and `test/neuron.tatatina` and `test/cap.tatatina` are listed in `test/XFAIL`.
+
+| Point                       | Specification                                                                                     | `sync_handler` today |
+|-----------------------------|---------------------------------------------------------------------------------------------------|----------------------|
+| Which exceptions are caught | Exactly the three singularity codes `-10`, `-9` and `-11` (`catchesExactlySingularities`). Any other code passes through. | Every synchronous exception at EL1 with `SP_ELx`, whenever `x28` is not 0. The class in `ESR_EL1` is not examined. |
+| The value for the recovery  | The THROW code `e` (rule 4).                                                                      | The raw `ESR_EL1` value, in `x0`. No translation from the syndrome to a code exists. Such a translation would be many-to-one, like the one of `-256`. |
+| The stacks                  | The stack of before the primary is restored, and the recovery runs on the original input with `e` on top (`coExecuteRecovers`). | Nothing is restored. The handler loads `ELR_EL1` from `x28`, clears `x28` and returns. The primary of `MAC-NORMAL` in `test/neuron.tatatina` drops `w_v` and then divides `x` by `w_u`, so the recovery would find none of its inputs. |
+| The token                   | One token for each `CO-EXECUTE`, installed on entry and removed when the primary succeeds.       | One register, `x28`. The handler clears it, so a nested fault is fatal. Nothing clears it when the primary succeeds, because the word `CO-EXECUTE` does not exist yet, and an inner `CO-EXECUTE` cannot restore the token of an outer one. |
+
+Division by zero does not depend on the handler: `SDIV` and `UDIV` do not trap, so `-10` is
+thrown by an explicit divisor test in the division words. The handler matters for the codes
+that the hardware raises, `-9` for example.
+
+Two decisions are open.
+
+- Where the syndrome becomes a code: in the handler, or in the first word of the recovery
+  path. If the mapping is many-to-one, the raw syndrome stays in a separate cell, as for `-256`.
+- How the inputs come back: `CO-EXECUTE` saves a copy of the inputs of the primary, and their
+  number has to come from the stack effect of the primary, or a rule forbids the primary to
+  write below its start. The model assumes that the original stack is available.
