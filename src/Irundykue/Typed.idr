@@ -57,29 +57,42 @@ data TypedInstr : List IntType -> List IntType -> Type where
   MulChecked : (t : IntType) -> TypedInstr (t :: t :: s) (t :: s)
   CoExecute  : TypedInstr s r -> TypedInstr (ThrowCode :: s) r -> TypedInstr s r
 
--- The THROW codes that CO-EXECUTE catches. The same mechanism serves -10 and -11.
+-- The THROW codes that CO-EXECUTE catches: the codes of the three singularity
+-- tokens (-10, -9 and -11), as in ERR-SINGULARITY? of lib/errors.irundykue. Every
+-- other code passes through CO-EXECUTE unchanged.
 public export
-catches : Integer -> Bool
-catches _ = True
+singularityCodes : List Integer
+singularityCodes = map (cast . tokenValue) [DivByZeroResidue, TranslationAbort, ContractionDefect]
 
 public export
-eval : TypedInstr a b -> Stack a -> Outcome (Stack b)
-eval (Seq p q) st =
-  case eval p st of
-    Ok st'  => eval q st'
+catches : Integer -> Bool
+catches c = elem c singularityCodes
+
+-- The meaning of a program, for a predicate `h` that says which THROW codes
+-- CO-EXECUTE catches. The properties of CO-EXECUTE below hold for every `h`.
+public export
+evalWith : (h : Integer -> Bool) -> TypedInstr a b -> Stack a -> Outcome (Stack b)
+evalWith h (Seq p q) st =
+  case evalWith h p st of
+    Ok st'  => evalWith h q st'
     Threw c => Threw c
-eval (PushInt t n) st = Ok (SCons n st)
-eval Drop (SCons _ st) = Ok st
-eval (AddWrap t) (SCons y (SCons x st)) = Ok (SCons (wrapTo t (x + y)) st)
-eval (MulWrap t) (SCons y (SCons x st)) = Ok (SCons (wrapTo t (x * y)) st)
-eval (AddChecked t) (SCons y (SCons x st)) =
+evalWith h (PushInt t n) st = Ok (SCons n st)
+evalWith h Drop (SCons _ st) = Ok st
+evalWith h (AddWrap t) (SCons y (SCons x st)) = Ok (SCons (wrapTo t (x + y)) st)
+evalWith h (MulWrap t) (SCons y (SCons x st)) = Ok (SCons (wrapTo t (x * y)) st)
+evalWith h (AddChecked t) (SCons y (SCons x st)) =
   if fits t (x + y) then Ok (SCons (x + y) st) else Threw RangeCode
-eval (MulChecked t) (SCons y (SCons x st)) =
+evalWith h (MulChecked t) (SCons y (SCons x st)) =
   if fits t (x * y) then Ok (SCons (x * y) st) else Threw RangeCode
-eval (CoExecute p q) st =
-  case eval p st of
+evalWith h (CoExecute p q) st =
+  case evalWith h p st of
     Ok out  => Ok out
-    Threw c => if catches c then eval q (SCons c st) else Threw c
+    Threw c => if h c then evalWith h q (SCons c st) else Threw c
+
+-- The meaning of a program: CO-EXECUTE catches the singularities.
+public export
+eval : TypedInstr a b -> Stack a -> Outcome (Stack b)
+eval p st = evalWith catches p st
 
 -- ---------------------------------------------------------------------------
 -- Properties of the operations
@@ -131,27 +144,37 @@ coExecuteSucceeds p q st out prf = rewrite prf in Refl
 
 -- A throwing primary: the recovery runs on the original input, with the code on top.
 export
+coExecuteRecoversWith : (h : Integer -> Bool) ->
+  (p : TypedInstr s r) -> (q : TypedInstr (ThrowCode :: s) r) ->
+  (st : Stack s) -> (c : Integer) ->
+  evalWith h p st = Threw c -> h c = True ->
+  evalWith h (CoExecute p q) st = evalWith h q (SCons c st)
+coExecuteRecoversWith h p q st c prf caught =
+  rewrite prf in rewrite caught in Refl
+
+export
 coExecuteRecovers : (p : TypedInstr s r) -> (q : TypedInstr (ThrowCode :: s) r) ->
   (st : Stack s) -> (c : Integer) ->
   eval p st = Threw c -> catches c = True ->
   eval (CoExecute p q) st = eval q (SCons c st)
-coExecuteRecovers p q st c prf caught =
-  trans step (cong (\b => if b then eval q (SCons c st) else Threw c) caught)
-  where
-    step : eval (CoExecute p q) st = (if catches c then eval q (SCons c st) else Threw c)
-    step = rewrite prf in Refl
+coExecuteRecovers p q st c = coExecuteRecoversWith catches p q st c
 
 -- A code that CO-EXECUTE does not catch passes through unchanged.
+export
+coExecutePassesThroughWith : (h : Integer -> Bool) ->
+  (p : TypedInstr s r) -> (q : TypedInstr (ThrowCode :: s) r) ->
+  (st : Stack s) -> (c : Integer) ->
+  evalWith h p st = Threw c -> h c = False ->
+  evalWith h (CoExecute p q) st = Threw c
+coExecutePassesThroughWith h p q st c prf notCaught =
+  rewrite prf in rewrite notCaught in Refl
+
 export
 coExecutePassesThrough : (p : TypedInstr s r) -> (q : TypedInstr (ThrowCode :: s) r) ->
   (st : Stack s) -> (c : Integer) ->
   eval p st = Threw c -> catches c = False ->
   eval (CoExecute p q) st = Threw c
-coExecutePassesThrough p q st c prf notCaught =
-  trans step (cong (\b => if b then eval q (SCons c st) else Threw c) notCaught)
-  where
-    step : eval (CoExecute p q) st = (if catches c then eval q (SCons c st) else Threw c)
-    step = rewrite prf in Refl
+coExecutePassesThrough p q st c = coExecutePassesThroughWith catches p q st c
 
 -- A THROW of the recovery propagates outwards.
 export
@@ -162,10 +185,34 @@ recoveryThrowPropagates : (p : TypedInstr s r) -> (q : TypedInstr (ThrowCode :: 
 recoveryThrowPropagates p q st c d prf caught inner =
   trans (coExecuteRecovers p q st c prf caught) inner
 
--- -10 and -11 are caught by the same mechanism.
+-- The three singularities are caught by the same mechanism: -10, -9 and -11.
 export
-sameMechanism : (catches (-10) = True, catches RangeCode = True)
-sameMechanism = (Refl, Refl)
+sameMechanism : (catches (-10) = True, catches (-9) = True, catches RangeCode = True)
+sameMechanism = (Refl, Refl, Refl)
+
+-- Is the exception a singularity, that is, a code that CO-EXECUTE can absorb?
+public export
+isSingularity : CoreException -> Bool
+isSingularity (Unabsorbed _) = True
+isSingularity _              = False
+
+-- CO-EXECUTE catches exactly the singularities of the taxonomy. The proof is a case
+-- split over every exception, so an exception that is added to the taxonomy, or a
+-- change of the set above, must be reflected here before the package builds.
+export
+catchesExactlySingularities : (e : CoreException) ->
+  catches (cast (toThrowCode e)) = isSingularity e
+catchesExactlySingularities AbortExplicit                  = Refl
+catchesExactlySingularities AbortWithMessage               = Refl
+catchesExactlySingularities DictionaryOverflow             = Refl
+catchesExactlySingularities ReadOnlyFault                  = Refl
+catchesExactlySingularities AlignmentFault                 = Refl
+catchesExactlySingularities (Unabsorbed DivByZeroResidue)  = Refl
+catchesExactlySingularities (Unabsorbed TranslationAbort)  = Refl
+catchesExactlySingularities (Unabsorbed ContractionDefect) = Refl
+catchesExactlySingularities TmeConflict                    = Refl
+catchesExactlySingularities PacViolation                   = Refl
+catchesExactlySingularities Sve2DimensionError             = Refl
 
 -- ---------------------------------------------------------------------------
 -- Checked by evaluation
