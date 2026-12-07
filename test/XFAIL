@@ -1,0 +1,7 @@
+# Tests that are known to fail. Remove a name once its output matches.
+#
+# neuron: the kernel does not interpret Forth yet; it only echoes the inserted text.
+neuron
+# cap: the same reason. The expected output was checked against gforth, with a
+# stand-in for CO-EXECUTE, and against an independent calculation.
+cap

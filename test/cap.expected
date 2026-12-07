@@ -1,0 +1,9 @@
+Test 1 (Cap values, M = 4): 2 6 4
+Test 2 (Residues of 2 and 6): 2 2
+Test 3 (Cap of 2 equals cap of 6): 0
+Test 4 (Cap above M): 4 4 4
+Test 5 (Size bit, M = 4): 0 1 1
+Test 6 (Cap and +): 4 4
+Test 7 (Cap and *): 7 7
+Test 8 (Limits of a cell): 31 16 -1 0 1
+Test 9 (Modulus 0): -10

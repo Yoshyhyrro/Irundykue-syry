@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // vectors.S - EL1 exception vector table and the Ext^1 recovery handler.
 //
 // VBAR_EL1 requires 2 KiB alignment. The table holds 16 entries of 128 bytes

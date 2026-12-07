@@ -1,0 +1,3 @@
+# Files that the test needs, one path per line, relative to the repository root.
+# The runner inserts them, in this order, before the test itself.
+lib/cap.irundykue

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 const std = @import("std");
 
 // CPU features requested for the kernel. Names are resolved at compile time

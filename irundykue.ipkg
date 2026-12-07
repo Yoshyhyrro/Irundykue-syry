@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: MPL-2.0
 package irundykue
 
 authors    = "Irundykue-syry Team"
@@ -10,6 +11,9 @@ modules = Main
         , Irundykue.AST
         , Irundykue.Codegen.AArch64
         , Irundykue.Types.Singularity
+        , Irundykue.Types.Integer
+        , Irundykue.Exception.Taxonomy
+        , Irundykue.Typed
 
 depends = base
         , contrib

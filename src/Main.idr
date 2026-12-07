@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: MPL-2.0
 module Main
 
 import Data.String
