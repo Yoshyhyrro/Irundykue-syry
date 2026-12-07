@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # Makefile - build, test and package Irundykue-syry.
 #
 # Requires GNU make and bash. Run "make help" for the list of targets.

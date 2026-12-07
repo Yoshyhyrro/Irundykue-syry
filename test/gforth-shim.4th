@@ -1,3 +1,4 @@
+\ SPDX-License-Identifier: MPL-2.0
 \ ==============================================================================
 \ gforth-shim.4th
 \ Irundykue-syry : stand-in for CO-EXECUTE on a host Forth (gforth)

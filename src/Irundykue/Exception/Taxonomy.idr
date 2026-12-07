@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: MPL-2.0
 module Irundykue.Exception.Taxonomy
 
 import Data.List

@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: MPL-2.0
 module Irundykue.Typed
 
 import Data.So

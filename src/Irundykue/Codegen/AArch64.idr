@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: MPL-2.0
 module Irundykue.Codegen.AArch64
 
 import Data.String

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // boot.S - Reset entry point.
 //
 // Expects the following symbols from other translation units:
