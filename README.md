@@ -267,6 +267,21 @@ behaviour of the checked operations, and examples (including the wraparound
 collision of `test/neuron.tatatina`). The model covers the data stack; the return
 stack and the orthogonal stack are restored by the runtime in the same way.
 
+### Capped numbers and the exactness index
+
+`src/Irundykue/Capped.idr` is a typed model of the two words of `lib/cap.irundykue`.
+A capped number `y` of the modulus `m` stands for a true number `x`, and its type says
+how much of `x` is known. `Exact` means that `y` is the normal form of `x`
+(`cap m x = y`). `Approx` means only that `x = y + k * m`, without the guard `m <= y` of
+the shift, so a small `y` may stand for a large `x`. `CAP` returns an `Exact` number, and
+`CAPPED-BIG?` returns a size bit that is as exact as its input. A false bit of an
+`Approx` number says nothing, and an `Approx` bit cannot be used as a number: the compiler
+refuses such a program (`failing` blocks in the file). The cells carry their proofs, as
+`PushInt` does. The index is a type: the Forth words do not store it and the interpreter
+does not check it. The model computes `cap` by repeated subtraction, so that its proofs
+need no division theorem, and a table (`m` from 0 to 9, `x` from 0 to 80) compares it with
+`x mod m + m`, which the word computes.
+
 ## Runtime conventions
 
 | Item                         | Convention                                                                   |
@@ -361,6 +376,7 @@ src/Irundykue/Codegen/AArch64.idr     AArch64 assembly emission (placeholder dic
 src/Irundykue/Types/Singularity.idr   Type-level singularity machinery (stub)
 src/Irundykue/Types/Integer.idr       Integer types, ranges and wraparound
 src/Irundykue/Typed.idr               Typed instructions and the meaning of CO-EXECUTE
+src/Irundykue/Capped.idr              Typed model of CAP and CAPPED-BIG? with the exactness index
 src/Irundykue/Exception/Taxonomy.idr  THROW codes with proofs of range and distinctness
 src/arch/aarch64/boot.S               Reset entry: CPACR_EL1, VBAR_EL1, stacks
 src/arch/aarch64/vectors.S            EL1 exception vector table and recovery handler
