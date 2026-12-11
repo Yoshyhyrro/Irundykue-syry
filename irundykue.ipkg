@@ -14,6 +14,7 @@ modules = Main
         , Irundykue.Types.Integer
         , Irundykue.Exception.Taxonomy
         , Irundykue.Typed
+        , Irundykue.Capped
 
 depends = base
         , contrib
