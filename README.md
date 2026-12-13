@@ -7,23 +7,26 @@ Zig assembles and links it into a bare-metal kernel, and QEMU runs the result.
 Forth 2012 compatibility is a design goal of the dialect. Conformance has not
 been assessed yet, and no claim is made.
 
-**Status: early prototype (version 0.1.0).** The type-level front end and the
+**Status: early prototype (package version 0.1.0).** The type-level front end and the
 build pipeline work end to end. The Forth inner interpreter and the real
-dictionary do not exist yet; the kernel currently boots, prints a banner and
-parks the core. See [Status](#status) for the exact scope.
+dictionary do not exist yet; the kernel boots, prints a banner and then parks the
+core or, when a source file was inserted, echoes it and powers off. See
+[Status](#status) for the exact scope.
 
 ## How it works
 
 ```
 [ Idris 2 (irundykue.ipkg) ]
         |  type-checks data stack depth, orthogonal stack depth,
-        |  Ext^1 recovery paths and transaction state
+        |  Ext^1 recovery paths and transaction state; checks the typed
+        |  integer and capped-number models and the THROW codes
         v
 [ irundykue-gen (host executable) ]
-        |  emits AArch64 assembly: dictionary and Forth words
+        |  emits AArch64 assembly: a placeholder dictionary (banner and
+        |  echo of the inserted file)
         v
 [ Zig build system (build.zig) ]
-        |-- assembles boot.S and vectors.S (EL1 setup, SVE2/PAC, vectors)
+        |-- assembles boot.S and vectors.S (EL1 setup, FP/ASIMD/SVE enable, vectors)
         |-- assembles the emitted dictionary (generated/forth_dict.S)
         '-- links with linker.ld for aarch64-freestanding
         v
@@ -50,6 +53,10 @@ irundykue-syry: cold boot at EL1
 The kernel parks in a `WFE` loop afterwards. Press `Ctrl-A` then `X` to leave
 QEMU.
 
+`zig build run` keeps QEMU's default network device, which needs the option ROM
+`efi-virtio.rom` (package `ipxe-qemu` on Debian and Ubuntu). `make run` passes
+`-nic none` and does not need it.
+
 `zig build` runs `idris2 --build` itself, so the first command is only needed
 when you want to type-check without building the kernel.
 
@@ -63,15 +70,16 @@ make and bash; `make help` lists the targets.
 | `make kernel`         | Build `zig-out/bin/irundykue-syry.elf` and `.bin` (runs `zig build`)         |
 | `make typecheck`      | Type-check and build the Idris 2 package                                     |
 | `make manifest`       | Generate `project.syryaml` (`VERSION=x.y.z`, `GEN_ARGS="--name ..."`)        |
-| `make manifest-check` | Compare `project.syryaml` with the generator and check the files it names    |
+| `make manifest-check` | Compare `project.syryaml` with the generator and check the files it names (run `make scaffold` first on a fresh clone) |
 | `make scaffold`       | Create the directories and placeholder files that the manifest names         |
 | `make run`            | Run the kernel under QEMU; `FILES="a.4th b.tatatina"` inserts source files   |
 | `make check-insertion`| Check that an inserted file reaches the kernel intact                        |
 | `make test`           | Run the golden-output tests in `test/`                                       |
+| `make test-list`      | List the tests                                                               |
 | `make dist`           | Assemble `dist/irundykue-syry-VERSION.tar.gz` with its checksums             |
 | `make errors-check`   | Check `lib/errors.irundykue` against the Idris taxonomy                      |
 | `make host-check`     | Run the tests named in `test/HOST` with gforth (`REQUIRE_HOST=1`: fail if it is missing) |
-| `make diagram`        | Render `docs/ARCHITECTURE.dot` to SVG (needs Graphviz)                       |
+| `make diagram`        | Render `docs/ARCHITECTURE.dot` with Graphviz; fails until that file is committed |
 | `make premerge`       | Check what must be right before merging into main                            |
 | `make clean`          | Remove test results, images and the bundle (`distclean` also removes more)   |
 
@@ -147,8 +155,9 @@ skipped, and `REQUIRE_HOST=1` turns that into an error (CI sets it).
 kernel (`.elf` and `.bin`), `project.syryaml`, `LICENSE`, `README.md`, the
 `Makefile`, the tests, the library files of `lib/`, a generated launcher `irundykue`
 and `SHA256SUMS`. The
-build stops if `LICENSE` is missing, because BSD-3-Clause asks binary
-distributions to carry it.
+build stops if `LICENSE` is missing. The bundle does not contain `src/`, `docs/` or
+`LICENSE_NOTICE.md`; the [License](#license) section of the bundled README states
+where the sources are.
 
 After extracting the archive, the kernel can be tried without any sources:
 
@@ -187,6 +196,7 @@ The text uses quotation words (`[:` and `;]`) and words defined by this dialect
 | Zig                   | Cross assembler, linker and build driver | 0.14.1, 0.15.2, 0.16.0, 0.17.0         |
 | `qemu-system-aarch64` | Running the kernel image                 | 8.2.2                                  |
 | GNU make and bash     | Manifest, run, test and release targets  | make 4.3                               |
+| `gforth` (optional)   | `make host-check`                        | 0.7.3                                  |
 
 Idris 2 is built from source with a Chez Scheme bootstrap (`make bootstrap
 SCHEME=chezscheme`); on Debian and Ubuntu you need `chezscheme`, `libgmp-dev`
@@ -199,7 +209,7 @@ supported.
 
 ## The type-level model
 
-Every Forth word is a constructor of one indexed type:
+In `src/Main.idr`, every Forth word is a constructor of one indexed type:
 
 ```idris
 data Forth : (sd : Nat) -> (od : Nat) -> (tx : Bool) ->
@@ -234,13 +244,15 @@ the right one.
 
 ### Recovery with `CoExecute`
 
-`CoExecute xt1 xt2` pairs a primary operator with a recovery operator. If the
-primary operator raises a synchronous exception, control moves to `xt2` and the
-exception syndrome is passed as a residue, which is why `xt2` begins with one
-extra item on the stack. The type forces both paths to converge to the same
-depth, so the code that follows never needs to know which path ran.
+`CoExecute xt1 xt2` pairs a primary operator with a recovery operator. In the
+specification (`src/Irundykue/Typed.idr`), when the primary throws a singularity
+(`-9`, `-10` or `-11`), `xt2` runs on the restored stack with the THROW code on top
+as the residue, which is why `xt2` begins with one extra item. Every other code
+passes through. The type forces both paths to converge to the same depth, so the
+code that follows never needs to know which path ran. The assembly handler does
+not implement this specification yet (see [Known limitations](#known-limitations)).
 
-The sample program divides 10 by 0 and falls back to 9999:
+The sample program is written to divide 10 by 0 and fall back to 9999:
 
 ```idris
 CoExecute Div (Ext1 >>> Drop >>> Drop >>> Drop >>> Drop >>> Push 9999)
@@ -259,10 +271,12 @@ meaning with `eval`: `AddWrap` and `MulWrap` wrap around and never throw;
 throw `-11` without a result.
 
 `CoExecute primary recovery` runs the primary; if it succeeds its output is used and
-the recovery is not run. If it throws, the stack of before the primary is restored and
-the recovery runs on the original input with the THROW code on top; a recovery that
-succeeds leaves the same output types as the primary, and a THROW of the recovery
-propagates outwards. The Idris compiler checks these statements, the overflow
+the recovery is not run. If it throws a singularity code (`-9`, `-10` or `-11`), the
+stack of before the primary is restored and the recovery runs on the original input
+with the THROW code on top; a recovery that succeeds leaves the same output types as
+the primary, and a THROW of the recovery propagates outwards. Any other code passes
+through unchanged. This model is separate from the AST in `src/Main.idr`, and the
+generator does not use it. The Idris compiler checks these statements, the overflow
 behaviour of the checked operations, and examples (including the wraparound
 collision of `test/neuron.tatatina`). The model covers the data stack; the return
 stack and the orthogonal stack are restored by the runtime in the same way.
@@ -280,7 +294,9 @@ refuses such a program (`failing` blocks in the file). The cells carry their pro
 `PushInt` does. The index is a type: the Forth words do not store it and the interpreter
 does not check it. The model computes `cap` by repeated subtraction, so that its proofs
 need no division theorem, and a table (`m` from 0 to 9, `x` from 0 to 80) compares it with
-`x mod m + m`, which the word computes.
+the reference `x` if `x < m`, and `x mod m + m` otherwise. For `m >= 1` this is what the
+word computes; for `m = 0` the word throws `-10`. Note that `Exact` does not mean that
+`y` equals `x`: a number that reached the modulus is still `Exact`.
 
 ## Runtime conventions
 
@@ -289,12 +305,12 @@ need no division theorem, and a table (`m` from 0 to 9, `x` from 0 to 80) compar
 | Entry                        | `_start` in `boot.S`, running at EL1                                         |
 | Data stack                   | `SP_EL0`, 32 KiB, top at `__forth_dstack_top`                                |
 | Return / exception stack     | `SP_EL1`, 32 KiB, top at `__forth_rstack_top`                                |
-| Memory map                   | 128 MiB of RAM at `0x40000000` (QEMU `virt`)                                 |
+| Memory map                   | The linker script uses 128 MiB at `0x40000000`; QEMU is started with 512 MiB |
 | Inserted file                | Image at `0x41000000`, loaded by QEMU before reset; at most 1 MiB of payload |
 | Arithmetic                   | `+` and `*` wrap around at the cell width; signed and unsigned are different types; a checked operation out of range throws `-11` and returns no result (`docs/ARITHMETIC.md`) |
 | Vector table                 | `el1_vector_table`, 16 entries of 128 bytes, aligned to 2 KiB                |
 | Recovery token               | `x28` holds the address of `xt2`, or 0 when no `CO-EXECUTE` is active        |
-| Recovery path                | A synchronous exception at EL1 with `SP_ELx` (vector offset `0x200`) loads `ELR_EL1` from `x28`, passes `ESR_EL1` in `x0`, clears `x28` and executes `ERET` |
+| Recovery path                | A synchronous exception at EL1 with `SP_ELx` (vector offset `0x200`) loads `ELR_EL1` from `x28`, passes `ESR_EL1` in `x0`, clears `x28` and executes `ERET` (prototype; differs from the specification) |
 | Fatal path                   | Any other exception, or a synchronous exception with `x28 = 0`, parks in `WFE` |
 | Boot hand-off                | `boot.S` jumps to `forth_cold_boot`, which the generated dictionary defines  |
 
@@ -310,8 +326,11 @@ dependencies:
 
 ```yaml
 name: irundykue_app
+description: AArch64 bare-metal Forth kernel with singularity resolution
 version: 0.1.0
 licenses: BSD-3-Clause
+authors:
+  - "Irundykue-syry Team"
 executable: src/main.tatatina
 source-dirs:
   - src
@@ -322,6 +341,11 @@ target:
 dependencies:
   - vendor/compat.4th
 ```
+
+The `licenses` value is the generator's default, which predates the change to
+MPL-2.0 and does not describe the license of this repository (see
+[License](#license)). The named executable and dependency are not in the
+repository; `make scaffold` creates placeholders for them.
 
 The file is generated, not written by hand. `configuration_file_Generate.idr`
 validates the configuration and renders the manifest; `make manifest` builds that
@@ -338,13 +362,13 @@ make scaffold                          # create missing referenced files as plac
 The generator accepts more options, such as `--description`, `--license`,
 `--author`, `--source-dir` and `--dependency`; its executable is
 `.cache/configuration_file_Generate/exec/configuration_file_Generate` and
-`--help` lists them. `.cache/` should be listed in `.gitignore`.
+`--help` lists them. `.cache/` is listed in `.gitignore`.
 
 ### File extensions
 
 | Extension     | Kind                           | Checked by the generator                |
 |---------------|--------------------------------|-----------------------------------------|
-| `.syryaml`    | Project manifest               | Output path of the driver               |
+| `.syryaml`    | Project manifest               | Not checked; `make manifest` names the file |
 | `.tatatina`   | Main executable stream         | `executable` must end in this extension |
 | `.irundykue`  | Definitions and specifications | Searched under `source-dirs`            |
 | `.4th`        | Legacy Forth asset             | Every `dependencies` entry              |
@@ -364,7 +388,10 @@ yet; its CPU features are still set in `build.zig` itself.
 
 ```
 .github/workflows/ci.yml              Continuous integration
-LICENSE                               BSD-3-Clause license text
+LICENSE                               Mozilla Public License 2.0 text
+LICENSE_NOTICE.md                     Change from BSD-3-Clause to MPL-2.0
+irundykue                             Shell front end; run and manifest fail without untracked helpers
+build/                                Committed Idris 2 build output (rewritten by builds)
 project.syryaml                       Project manifest, generated by make manifest
 Makefile                              Manifest, run, test and release targets
 configuration_file_Generate.idr       Manifest generator (Idris 2), built by make
@@ -388,7 +415,6 @@ generated/                            Output of irundykue-gen (git-ignored)
 docs/EXCEPTIONS.md                    THROW codes of the dialect (scope v1)
 docs/ARITHMETIC.md                    Arithmetic of the dialect (wraparound, checked operations)
 docs/NANDUTI.md                       Specification of the .nanduti dialect
-docs/ARCHITECTURE.dot                 Architecture diagram (render with make diagram)
 docs/REFERENCES.md                    Design background and upstream correspondence
 test/                                 Golden-output tests: NAME.tatatina, NAME.expected, NAME.needs, XFAIL, HOST
 test/gforth-shim.4th                  Stand-in for CO-EXECUTE on gforth (host-check only)
@@ -400,7 +426,7 @@ The workflow in `.github/workflows/ci.yml` runs on pushes to `main` and to `feat
 `bugfix/**` and `hotfix/**` branches, on pull requests to `main`, and on manual
 dispatch. The job `verify-and-build`:
 
-1. installs QEMU, Chez Scheme and GMP, and sets up Zig (pinned to 0.17.0);
+1. installs QEMU, Chez Scheme, Clang and GMP, and sets up Zig (pinned to 0.17.0);
 2. builds Idris 2 from source (cached) and type-checks the package;
 3. runs `zig build` and inspects the ELF;
 4. boots the kernel in QEMU for five seconds and requires the banner
@@ -441,17 +467,24 @@ Working:
 - inserting Forth source files into guest memory and echoing them back
   (`make run`);
 - a golden-output test runner (`make test`) and a release bundle (`make dist`),
-  both run in CI.
+  both run in CI;
+- typed integer instructions with the semantics of `CO-EXECUTE`
+  (`src/Irundykue/Typed.idr`) and the capped-number model
+  (`src/Irundykue/Capped.idr`), both checked by the Idris 2 compiler;
+- the THROW-code taxonomy and its Forth names (`make errors-check`);
+- the words of `lib/cap.irundykue`, tested on gforth (`make host-check`).
 
 Not implemented yet:
 
 - the Forth inner interpreter, the outer interpreter that would read the
   inserted source, and the real dictionary;
 - the Forth 2012 core word set and any conformance testing;
+- a `CO-EXECUTE` word and an exception handler that follow the specification;
+- a connection between the typed models and the code generator;
 - the split of `src/Main.idr` into `Irundykue.AST`, `Irundykue.Codegen.AArch64`
   and `Irundykue.Types.Singularity` (the prototype AST still lives in `Main`);
-- passing tests: `test/neuron.tatatina` is a known failure until the
-  interpreter exists.
+- passing kernel tests: `test/neuron.tatatina` and `test/cap.tatatina` are known
+  failures until the interpreter exists.
 
 ## Known limitations
 
@@ -459,18 +492,27 @@ Not implemented yet:
   zero divisor without raising an exception. The `/` word has to test the
   divisor and raise an exception explicitly for `CO-EXECUTE` recovery to
   trigger.
+- **The exception handler differs from the specification.** `sync_handler`
+  catches every synchronous exception while `x28` is set, passes the raw
+  `ESR_EL1` value instead of a THROW code, restores no stack and supports only
+  one recovery token. See "Not implemented yet" in
+  [`docs/EXCEPTIONS.md`](docs/EXCEPTIONS.md).
 - **TME cannot be assembled or run with the current toolchain.** Zig 0.17.0 has
   no `tme` CPU feature and QEMU 8.2.2 with `-cpu max` reports
   `ID_AA64ISAR0_EL1.TME = 0`. `TxBegin` and `TxEnd` are type-checked and emitted
   as text only. Older Zig releases (0.14 to 0.16 were checked) do list `tme`,
-  and `build.zig` enables it when the running Zig provides it.
-- **The types check shape, not meaning.** `CoExecute` enforces that both paths
-  end at the same stack depth. It does not yet express that the recovery result
+  and `build.zig` enables it when the running Zig provides it. Arm has
+  [withdrawn FEAT_TME](https://developer.arm.com/documentation/102105/lb-05/)
+  from the A-profile architecture, and LLVM 22 removed support for it.
+- **The AST types check shape, not meaning.** In `src/Main.idr`, `CoExecute`
+  enforces that both paths end at the same stack depth. It does not yet express that the recovery result
   is independent of the failure that triggered it, nor that it distinguishes
   exactly the failures it should.
 - **Non-nesting of transactions is an implementation rule.** The `Bool` index
   forbids nested `[H`, which is a discipline of this dialect and not a property
   taken from the background material.
+- **Builds modify tracked files.** `build/exec/irundykue-gen` and its C source
+  are committed, so a build leaves the working tree modified.
 
 ## Error codes
 
@@ -485,9 +527,9 @@ with the Idris module, and CI runs the check.
 
 ## Architecture
 
-`docs/ARCHITECTURE.dot` is the architecture diagram, with the implementation status of
-every part marked (implemented, partly implemented, proposed). `make diagram` renders it to
-`docs/ARCHITECTURE.svg` and needs Graphviz. `docs/NANDUTI.md` specifies the `.nanduti` dialect.
+`make diagram` renders `docs/ARCHITECTURE.dot` to `docs/ARCHITECTURE.svg` with Graphviz,
+but the source file is not in the repository yet. `docs/NANDUTI.md` describes the intended
+scope of the `.nanduti` dialect; nothing in it is implemented.
 
 ## Background
 
@@ -495,13 +537,18 @@ The design draws on a set of Agda notes about recovering information lost by a
 coarse map with a second operator, and about Clifford and Heisenberg structures
 over Cayley-Dickson algebras. The relation between those notes and the words of
 this dialect is a set of analogies, not a formal derivation. Each construct is
-classified as grounded, analogy, name only, mismatch or open in
+classified (for example as analogy, name only, mismatch or open) in
 [`docs/REFERENCES.md`](docs/REFERENCES.md), together with the upstream
 statements it corresponds to.
 
 ## License
 
-Irundykue-syry is released under the BSD 3-Clause License; see
-[`LICENSE`](LICENSE). Redistributions in binary form, such as the ELF and BIN
-kernel images, must reproduce the copyright notice, the list of conditions and
-the disclaimer in the documentation or other materials that accompany them.
+Irundykue-syry is licensed under the Mozilla Public License, version 2.0
+(MPL-2.0); see [`LICENSE`](LICENSE). Releases up to and including
+`v0.1.1.alpha.1` were published under the BSD 3-Clause License; see
+[`LICENSE_NOTICE.md`](LICENSE_NOTICE.md).
+
+The source code of the tools and of the ELF and BIN kernel images is available at
+<https://github.com/Yoshyhyrro/Irundykue-syry>. Whoever distributes these images
+must tell the recipients where the source is and under which license it is
+provided (MPL-2.0, Section 3.2).
