@@ -404,12 +404,14 @@ src/Irundykue/Types/Singularity.idr   Type-level singularity machinery (stub)
 src/Irundykue/Types/Integer.idr       Integer types, ranges and wraparound
 src/Irundykue/Typed.idr               Typed instructions and the meaning of CO-EXECUTE
 src/Irundykue/Capped.idr              Typed model of CAP and CAPPED-BIG? with the exactness index
+src/Irundykue/CapAff.idr              Typed model of AFF-UNIT, AFF-GEN and AFF*
 src/Irundykue/Exception/Taxonomy.idr  THROW codes with proofs of range and distinctness
 src/arch/aarch64/boot.S               Reset entry: CPACR_EL1, VBAR_EL1, stacks
 src/arch/aarch64/vectors.S            EL1 exception vector table and recovery handler
 src/arch/aarch64/linker.ld            Memory map for the QEMU virt machine
 lib/errors.irundykue                  Names, range predicates and messages of the THROW codes
 lib/cap.irundykue                     Capped numbers: UMOD, CAP and CAPPED-BIG? (size bit and residue)
+lib/capaff.irundykue                  Capped affine summaries of words of types (needs cap.irundykue)
 generated/                            Output of irundykue-gen (git-ignored)
 .cache/                               Build cache of the manifest generator (git-ignored)
 docs/EXCEPTIONS.md                    THROW codes of the dialect (scope v1)

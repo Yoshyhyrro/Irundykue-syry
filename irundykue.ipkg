@@ -15,6 +15,7 @@ modules = Main
         , Irundykue.Exception.Taxonomy
         , Irundykue.Typed
         , Irundykue.Capped
+        , Irundykue.CapAff
 
 depends = base
         , contrib

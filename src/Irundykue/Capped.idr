@@ -53,9 +53,11 @@ lteAddLeft n r = rewrite plusCommutative r n in lteAddRight n
 ----------------------------------------------------------------------
 
 -- x = r + k * (S m') and r < S m'. The fuel is larger than x, so it never runs out.
+public export
 DivMod : (m', x : Nat) -> Type
 DivMod m' x = (r : Nat ** k : Nat ** (x = r + k * S m', LT r (S m')))
 
+public export
 divModF : (fuel, m', x : Nat) -> LT x fuel -> DivMod m' x
 divModF Z       m' x lt = absurd lt
 divModF (S f)   m' x lt =
@@ -94,18 +96,23 @@ divModF (S f)   m' x lt =
 
 -- cap m x = x if x < m, else x mod m + m.   (For m = 0 it is the identity; the
 -- word CAP throws -10 before it gets there.)
--- The triple that comes with it: x = y + k * m; a small x stays; from m on, m <= y.
+-- The facts that come with it: x = y + k * m; a small x stays; from m on, m <= y;
+-- and y < 2m unless m = 0.
+public export
 CapFacts : (m, x, y : Nat) -> Type
 CapFacts m x y = ( (k : Nat ** x = y + k * m)
                  , (LT x m -> y = x)
-                 , (Not (LT x m) -> LTE m y) )
+                 , (Not (LT x m) -> LTE m y)
+                 , (LT 0 m -> LT y (m + m)) )
 
+public export
 capPair : (m, x : Nat) -> (y : Nat ** CapFacts m x y)
 capPair Z x =
-  (x ** ((Z ** sym (plusZeroRightNeutral x)), \_ => Refl, \_ => LTEZero))
+  (x ** ((Z ** sym (plusZeroRightNeutral x)), \_ => Refl, \_ => LTEZero, \pos => absurd pos))
 capPair (S m') x =
   case isLT x (S m') of
-    Yes small => (x ** ((Z ** sym (plusZeroRightNeutral x)), \_ => Refl, \nlt => absurd (nlt small)))
+    Yes small => (x ** ((Z ** sym (plusZeroRightNeutral x)), \_ => Refl, \nlt => absurd (nlt small)
+                       , \_ => lteTrans small (lteAddRight (S m'))))
     No  big   =>
       case divModF (S x) m' x (LTESucc (reflexive {x})) of
         (r ** Z ** (p, rlt)) =>
@@ -114,7 +121,8 @@ capPair (S m') x =
         (r ** S k ** (p, rlt)) =>
           ((r + S m') ** ((k ** shift x r k p)
                          , \lt => absurd (big lt)
-                         , \_ => lteAddLeft (S m') r))
+                         , \_ => lteAddLeft (S m') r
+                         , \_ => plusLteMonotone rlt (reflexive {x = S m'})))
   where
     -- x = r + S k * S m'  gives  x = (r + S m') + k * S m'
     shift : (x, r, k : Nat) -> x = r + S k * S m' -> x = (r + S m') + k * S m'
@@ -135,12 +143,17 @@ capSmall m x = fst (snd (snd (capPair m x)))
 
 export
 capBig : (m, x : Nat) -> Not (LT x m) -> LTE m (cap m x)
-capBig m x = snd (snd (snd (capPair m x)))
+capBig m x = fst (snd (snd (snd (capPair m x))))
+
+export
+capBound : (m, x : Nat) -> LT 0 m -> LT (cap m x) (m + m)
+capBound m x = snd (snd (snd (snd (capPair m x))))
 
 ----------------------------------------------------------------------
 -- The size bit
 ----------------------------------------------------------------------
 
+public export
 bigAux : Dec p -> Bool
 bigAux (Yes _) = True
 bigAux (No  _) = False
