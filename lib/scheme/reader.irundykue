@@ -1,0 +1,301 @@
+\ SPDX-License-Identifier: MPL-2.0
+\ ==============================================================================
+\ scheme/reader.irundykue
+\ Irundykue-syry : reader of Scheme text as a stream of events with explicit state
+\ ==============================================================================
+\
+\ The reader does not build data and does not recurse. RD-NEXT returns one event
+\ per call, and the state of the reader is kept in two plain pieces:
+\
+\   depth   the number of forms that are open
+\   head    for the innermost open form, its first element:
+\             none yet, an atom (with its text), or something that is not an
+\             atom (a form, a string, or a prefixed datum)
+\
+\ The state is a cache. It is a function of the text before the reader's
+\ position, and it can be rebuilt by reading that text again. RD-SAVE copies it
+\ out and RD-RESTORE puts it back, so that reading can resume at a saved point
+\ without reading the text before it. Everything below the position is derived
+\ from the text and may be discarded.
+\
+\ A compiler that walks the events needs the state at every point: the head of
+\ the enclosing form says whether a nested list is a call, a binding list or
+\ data, and the depth is the number of forms to close. Without recursion, the
+\ depth of the text is limited by RD-MAXDEPTH and not by the return stack.
+\
+\ Events (RD-NEXT returns one of these)
+\   EV-EOF     end of the text, with no form open
+\   EV-OPEN    ( [kind 0], #( [kind 1] or #u8( [kind 2]; RD-KIND has the kind,
+\              RD-TEXT the opening characters
+\   EV-CLOSE   ), which RD-TEXT holds
+\   EV-ATOM    a run of characters up to a delimiter; RD-TEXT has it
+\   EV-STRING  the characters between the quotes, escapes not processed
+\   EV-PREFIX  ' ` , or ,@ ; RD-TEXT has it. The next datum belongs to it.
+\   EV-ERROR   RD-REASON has the reason. The error is permanent for the input.
+\ RD-TEXT is empty for EV-EOF and EV-ERROR.
+\
+\ Reasons
+\   1 close without open     2 depth limit            3 string not closed
+\   4 block comment not closed  5 end inside a form      6 not supported yet
+\   7 prefix without a datum
+\
+\ Not supported yet, and reported as reason 6: #; (datum comment), |...|
+\ (symbols with bars), and #!fold-case directives are read as atoms or not at all.
+\ The text of an atom is not checked against the syntax of identifiers or numbers.
+\
+\ Domain and errors
+\   The words use only Forth 2012 core and core extension words, and raise no
+\   THROW code. Cells are
+\   64 bits; the text is bytes. A source line is not limited in length.
+\
+\ Status
+\   The interpreter does not load this file yet. test/scheme-reader.tatatina
+\   tests it on a host Forth (gforth).
+
+\ ------------------------------------------------------------------------------
+\ 1. Event codes and state
+\ ------------------------------------------------------------------------------
+
+0 CONSTANT EV-EOF
+1 CONSTANT EV-OPEN
+2 CONSTANT EV-CLOSE
+3 CONSTANT EV-ATOM
+4 CONSTANT EV-STRING
+5 CONSTANT EV-PREFIX
+6 CONSTANT EV-ERROR
+
+1024 CONSTANT RD-MAXDEPTH
+
+VARIABLE RD-SRC            \ address of the text
+VARIABLE RD-LEN            \ length of the text
+VARIABLE RD-POS            \ position of the next character
+VARIABLE RD-N              \ depth: the number of open forms
+VARIABLE RD-PFX            \ -1 while a prefix waits for its datum
+VARIABLE RD-FAIL           \ reason of the error, 0 if none
+VARIABLE RD-TX             \ address of the text of the last event
+VARIABLE RD-TL             \ length of that text
+VARIABLE RD-KIND           \ kind of the last EV-OPEN
+
+\ One record for each open form, innermost at index depth-1.
+CREATE RD-HK RD-MAXDEPTH CELLS ALLOT     \ kind: 0 list, 1 vector, 2 bytevector
+CREATE RD-HS RD-MAXDEPTH CELLS ALLOT     \ address of the head atom
+CREATE RD-HL RD-MAXDEPTH CELLS ALLOT     \ head: 0 none yet, -1 not an atom, else its length
+
+\ ------------------------------------------------------------------------------
+\ 2. Reading the text
+\ ------------------------------------------------------------------------------
+
+: RD-LEFT ( -- u )  RD-LEN @ RD-POS @ - ;
+: RD-ADV ( n -- )  RD-POS +! ;
+
+\ The character n places after the position, or -1 past the end.
+: RD-CH@ ( n -- c )
+  RD-POS @ +  DUP RD-LEN @ < IF RD-SRC @ + C@ ELSE DROP -1 THEN ;
+
+: RD-AT ( -- c-addr )  RD-SRC @ RD-POS @ + ;
+
+\ Delimiters of an atom: white space and ( ) " ; |
+: RD-DELIM? ( c -- flag )
+  DUP 33 U< IF DROP -1 EXIT THEN
+  DUP [CHAR] ( = OVER [CHAR] ) = OR OVER [CHAR] " = OR
+  OVER [CHAR] ; = OR SWAP [CHAR] | = OR ;
+
+: RD-SKIP-LINE ( -- )
+  BEGIN
+    RD-LEFT 0= IF EXIT THEN
+    0 RD-CH@ 1 RD-ADV 10 =
+  UNTIL ;
+
+\ After #| : skip a block comment, which nests. -1 if it was closed.
+: RD-SKIP-BLOCK ( -- flag )
+  1
+  BEGIN
+    RD-LEFT 0= IF DROP 0 EXIT THEN
+    0 RD-CH@ [CHAR] | = 1 RD-CH@ [CHAR] # = AND IF
+      2 RD-ADV 1- DUP 0= IF DROP -1 EXIT THEN
+    ELSE
+      0 RD-CH@ [CHAR] # = 1 RD-CH@ [CHAR] | = AND IF 2 RD-ADV 1+ ELSE 1 RD-ADV THEN
+    THEN
+    0
+  UNTIL ;
+
+\ Skip white space and comments. Sets RD-FAIL if a block comment is not closed.
+: RD-SKIP-SPACE ( -- )
+  BEGIN
+    RD-LEFT 0= IF EXIT THEN
+    0 RD-CH@
+    DUP 33 U< IF DROP 1 RD-ADV 0 ELSE
+    DUP [CHAR] ; = IF DROP RD-SKIP-LINE 0 ELSE
+    [CHAR] # = 1 RD-CH@ [CHAR] | = AND IF
+      2 RD-ADV RD-SKIP-BLOCK 0= IF 4 RD-FAIL ! THEN RD-FAIL @ 0<>
+    ELSE -1 THEN THEN THEN
+  UNTIL ;
+
+\ ------------------------------------------------------------------------------
+\ 3. The state
+\ ------------------------------------------------------------------------------
+
+: RD-DEPTH ( -- n )  RD-N @ ;
+: RD-TOP ( -- i )  RD-N @ 1- ;
+: RD-TEXT ( -- c-addr u )  RD-TX @ RD-TL @ ;
+: RD-REASON ( -- n )  RD-FAIL @ ;
+: RD-POSITION ( -- n )  RD-POS @ ;
+
+\ The head of the innermost open form: ( c-addr u 1 ) an atom, ( 0 0 2 ) not an
+\ atom, ( 0 0 0 ) none yet or no form open.
+: RD-HEAD ( -- c-addr u kind )
+  RD-N @ 0= IF 0 0 0 EXIT THEN
+  RD-TOP CELLS RD-HL + @
+  DUP 0= IF DROP 0 0 0 EXIT THEN
+  DUP 0< IF DROP 0 0 2 EXIT THEN
+  RD-TOP CELLS RD-HS + @ SWAP 1 ;
+
+\ Record the first datum of the innermost form, unless it has one. A datum with a
+\ prefix is not an atom.
+: RD-HEAD-SET ( c-addr len -- )
+  RD-N @ 0= IF 2DROP EXIT THEN
+  RD-TOP CELLS RD-HL + @ IF 2DROP EXIT THEN
+  RD-PFX @ IF 2DROP 0 -1 THEN
+  RD-TOP CELLS RD-HL + !
+  RD-TOP CELLS RD-HS + ! ;
+
+: RD-ERR ( reason -- ev )  RD-FAIL !  0 RD-TL !  EV-ERROR ;
+
+\ ------------------------------------------------------------------------------
+\ 4. Events
+\ ------------------------------------------------------------------------------
+
+: RD-DATUM-DONE ( -- )  0 RD-PFX ! ;
+
+: RD-PUSH ( kind -- ev )
+  RD-N @ RD-MAXDEPTH = IF DROP 2 RD-ERR EXIT THEN
+  0 -1 RD-HEAD-SET  RD-DATUM-DONE
+  DUP RD-KIND !
+  RD-N @ CELLS RD-HK + !
+  0 RD-N @ CELLS RD-HS + !
+  0 RD-N @ CELLS RD-HL + !
+  1 RD-N +!  EV-OPEN ;
+
+: RD-SET-TEXT ( n -- )  RD-AT SWAP RD-TL !  RD-TX ! ;
+
+: RD-DO-OPEN ( -- ev )  1 RD-SET-TEXT 1 RD-ADV 0 RD-PUSH ;
+
+: RD-DO-CLOSE ( -- ev )
+  RD-PFX @ IF 7 RD-ERR EXIT THEN
+  RD-N @ 0= IF 1 RD-ERR EXIT THEN
+  1 RD-SET-TEXT  1 RD-ADV  -1 RD-N +!  EV-CLOSE ;
+
+\ Number of characters from the position, up to a delimiter, given that the
+\ first n characters are part of the atom.
+: RD-SCAN ( n -- len )
+  BEGIN
+    RD-POS @ OVER + RD-LEN @ <
+    IF RD-AT OVER + C@ RD-DELIM? 0= ELSE 0 THEN
+  WHILE 1+ REPEAT ;
+
+: RD-ATOM-OF ( n -- ev )
+  RD-AT SWAP RD-SCAN                       ( c-addr len )
+  2DUP RD-TL ! RD-TX !
+  DUP RD-ADV
+  RD-HEAD-SET  RD-DATUM-DONE  EV-ATOM ;
+
+: RD-DO-ATOM ( -- ev )  1 RD-ATOM-OF ;
+
+\ #\ and the character after it belong to the atom, whatever it is.
+: RD-DO-CHAR ( -- ev )  RD-LEFT 3 MIN RD-ATOM-OF ;
+
+\ From the position after the opening quote: the length up to the closing quote,
+\ and whether there is one. A backslash takes the next character with it.
+: RD-FIND-QUOTE ( -- len flag )
+  0
+  BEGIN
+    RD-POS @ OVER + RD-LEN @ <
+    IF RD-AT OVER + C@ [CHAR] " <> ELSE 0 THEN
+  WHILE
+    RD-AT OVER + C@ [CHAR] \ = IF 2 ELSE 1 THEN +
+  REPEAT
+  RD-POS @ OVER + RD-LEN @ < ;
+
+: RD-DO-STRING ( -- ev )
+  1 RD-ADV  RD-FIND-QUOTE
+  0= IF DROP 3 RD-ERR EXIT THEN
+  RD-AT SWAP 2DUP RD-TL ! RD-TX !          ( c-addr len )
+  DUP 1+ RD-ADV
+  2DROP 0 -1 RD-HEAD-SET  RD-DATUM-DONE  EV-STRING ;
+
+: RD-PREFIX-OF ( n -- ev )
+  RD-AT OVER RD-TL ! RD-TX !
+  RD-ADV  -1 RD-PFX !  EV-PREFIX ;
+
+: RD-DO-COMMA ( -- ev )  1 RD-CH@ [CHAR] @ = IF 2 ELSE 1 THEN RD-PREFIX-OF ;
+
+: RD-DO-HASH ( -- ev )
+  1 RD-CH@ [CHAR] ( = IF 2 RD-SET-TEXT 2 RD-ADV 1 RD-PUSH EXIT THEN
+  1 RD-CH@ [CHAR] \ = IF RD-DO-CHAR EXIT THEN
+  1 RD-CH@ [CHAR] ; = IF 6 RD-ERR EXIT THEN
+  1 RD-CH@ [CHAR] u = 2 RD-CH@ [CHAR] 8 = AND 3 RD-CH@ [CHAR] ( = AND IF
+    4 RD-SET-TEXT 4 RD-ADV 2 RD-PUSH EXIT
+  THEN
+  RD-DO-ATOM ;
+
+: RD-DISPATCH ( c -- ev )
+  DUP [CHAR] ( = IF DROP RD-DO-OPEN EXIT THEN
+  DUP [CHAR] ) = IF DROP RD-DO-CLOSE EXIT THEN
+  DUP [CHAR] " = IF DROP RD-DO-STRING EXIT THEN
+  DUP [CHAR] ' = OVER [CHAR] ` = OR IF DROP 1 RD-PREFIX-OF EXIT THEN
+  DUP [CHAR] , = IF DROP RD-DO-COMMA EXIT THEN
+  DUP [CHAR] | = IF DROP 6 RD-ERR EXIT THEN
+  [CHAR] # = IF RD-DO-HASH EXIT THEN
+  RD-DO-ATOM ;
+
+: RD-END ( -- ev )
+  RD-N @ IF 5 RD-ERR EXIT THEN
+  RD-PFX @ IF 7 RD-ERR EXIT THEN
+  0 RD-TL !  EV-EOF ;
+
+\ The next event.
+: RD-NEXT ( -- ev )
+  RD-FAIL @ IF EV-ERROR EXIT THEN
+  RD-SKIP-SPACE
+  RD-FAIL @ IF EV-ERROR EXIT THEN
+  RD-LEFT 0= IF RD-END EXIT THEN
+  0 RD-CH@ RD-DISPATCH ;
+
+\ Start reading a text.
+: RD-OPEN-INPUT ( c-addr u -- )
+  RD-LEN !  RD-SRC !
+  0 RD-POS !  0 RD-N !  0 RD-PFX !  0 RD-FAIL !
+  0 RD-TX !  0 RD-TL !  0 RD-KIND ! ;
+
+\ ------------------------------------------------------------------------------
+\ 5. Saving and restoring the state
+\ ------------------------------------------------------------------------------
+
+\ Cells that a buffer for RD-SAVE needs at most.
+: RD-SNAPSHOT-CELLS ( -- n )  4 RD-MAXDEPTH 3 * + ;
+
+VARIABLE RD-SB                      \ buffer of the save or restore in progress
+
+: RD-SB-CELL ( i -- addr )  CELLS RD-SB @ + ;
+
+\ Copy the state to a buffer: position, depth, prefix flag, error reason, and
+\ the records of the open forms. The text is not copied.
+: RD-SAVE ( addr -- )
+  RD-SB !
+  RD-POS @ 0 RD-SB-CELL !  RD-N @ 1 RD-SB-CELL !
+  RD-PFX @ 2 RD-SB-CELL !  RD-FAIL @ 3 RD-SB-CELL !
+  RD-N @ 0 ?DO
+    I CELLS RD-HK + @  I 3 * 4 + RD-SB-CELL !
+    I CELLS RD-HS + @  I 3 * 5 + RD-SB-CELL !
+    I CELLS RD-HL + @  I 3 * 6 + RD-SB-CELL !
+  LOOP ;
+
+: RD-RESTORE ( addr -- )
+  RD-SB !
+  0 RD-SB-CELL @ RD-POS !  1 RD-SB-CELL @ RD-N !
+  2 RD-SB-CELL @ RD-PFX !  3 RD-SB-CELL @ RD-FAIL !
+  RD-N @ 0 ?DO
+    I 3 * 4 + RD-SB-CELL @  I CELLS RD-HK + !
+    I 3 * 5 + RD-SB-CELL @  I CELLS RD-HS + !
+    I 3 * 6 + RD-SB-CELL @  I CELLS RD-HL + !
+  LOOP ;
