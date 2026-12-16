@@ -2,3 +2,4 @@
 # CO-EXECUTE, for which test/gforth-shim.4th supplies a stand-in.
 # "make host-check" runs them and compares the output with NAME.expected.
 cap
+scheme-reader
