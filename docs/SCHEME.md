@@ -32,7 +32,7 @@ are three levels.
 | --- | --- | --- |
 | L0 | inner and outer interpreter, dictionary | AArch64 assembly |
 | L1 | Forth core subset, floating point, `CATCH`/`THROW`, `CO-EXECUTE` as specified | assembly and dialect |
-| L2 | values, heap, garbage collector, reader, printer | `.irundykue` |
+| L2 | values, heap, garbage collector, event reader, tree builder, printer | `.irundykue` |
 | L3 | compiler from Scheme to threaded code | `.irundykue` |
 | L4 | standard libraries | Scheme, with primitives in the dialect |
 | L5 | the experiment | Scheme |
@@ -84,7 +84,65 @@ aligned.
 **D9. License.** The flocking forces are rewritten in Scheme. `math.zig` of
 `zombiebubble-boids` is GPL-3.0 and is not linked into the MPL-2.0 kernel.
 
-## 6. The target program
+## 6. The reader state and `.nanduti`
+
+A `.nanduti` node is `(P_i, S_i, R_i)`, and `NANDUTI.md` leaves the execution
+state `S_i` open. For a program that comes from Scheme text, the state of the
+sequential reader is a candidate for it. It has two parts:
+
+- the depth: the number of forms that are open;
+- the head: the first element of the innermost open form, which tells whether a
+  nested list is a call, a binding list or data.
+
+The same shape fits a command word. In Piet a command is selected by the change
+from one block to the next, so decoding the next command needs the block before
+it. In both cases the state holds what the next step needs from what came before.
+
+Rules for such a state:
+
+1. **A cache, not a source.** It is a function of the text before the node, and
+   it may be dropped and rebuilt by reading that text again.
+2. **Resumable.** It can be saved at any point. Reading from a saved state gives
+   what a complete reading gives from that point on. A node can then be entered
+   without reading from the start; a checkpoint every K events bounds the replay.
+3. **No recursion.** The depth is limited by `RD-MAXDEPTH` (1024), not by the
+   32 KiB return stack.
+4. **Not the operand depth.** The compiler derives the number of pending operands,
+   the index `sd` of `Main.idr`, from the structure; it is related to the depth
+   of the forms but is a different number.
+5. **Reclaimable.** A saved state is a weak entry. The collector may drop it, and
+   the reader rebuilds it by replay from the nearest saved state before it, so
+   only the time of the replay is lost.
+
+Counters in a state. A count that only grows, such as the nodes reached or the
+arguments seen, can live in the capped semiring. `CAP` makes the natural numbers
+a finite commutative semiring of 2m elements (the Boolean semiring for m = 1),
+and the size bit says that a count has left the exact region, which is the
+frontier. The exactness index of `Irundykue.Capped` tells whether the count may
+be trusted.
+
+A count that also shrinks cannot live there:
+
+- The normal form of `CAP` wraps, so it cannot be decremented. For m = 4, the
+  numbers 4 and 8 have the same normal form, and their predecessors have not.
+- The depth of the forms is the unmatched-open count of a bracket text. The
+  summaries of such texts compose associatively, as pairs (unmatched closes,
+  unmatched opens), and form the bicyclic monoid. Every homomorphic image of
+  that monoid is cyclic or a copy of it, so no finite quotient keeps the depth.
+  Equivalently, no recogniser with n states accepts balanced brackets up to
+  depth n.
+
+Hence the depth is exact up to `RD-MAXDEPTH` and an error beyond it. A shrinking
+count that may pass a frontier is a sticky count, as in limited-field reference
+counting: it stops at the frontier, ignores later changes, and is restored by a
+trace. Stopping at the frontier is safe; wrapping is not. In
+`quiver-yakitori/python/test/cap_frontier_check.py`, with m = 16, a wrapped count
+reached zero too early for 3247 of 100000 objects, and a sticky count for none.
+
+`lib/scheme/reader.irundykue` (M1a) is this reader. Whether `S_i` carries more,
+such as the previous command, is left to the design of `.nanduti` itself.
+
+## 7. The target program
 
 The experiment needs `(scheme base)`, `(scheme inexact)`, `(scheme write)` and
 `(irundykue random)`. It needs no user macros, strings beyond output, or files;
@@ -115,7 +173,7 @@ One step has five phases, in this order, which G2 depends on:
                      (+ th (radians (* curve speed dt)))))))
 ```
 
-## 7. Performance
+## 8. Performance
 
 Measured on an x86-64 host for 1e6 agent-steps of the single-agent model:
 
@@ -131,12 +189,14 @@ native under QEMU too, and Scheme costs 2 to 5 times Forth, it needs about 7 to
 and the neighbour loops were not measured. An interpreter is therefore the first
 target; a native-code back end is reconsidered after the measurement in M4.
 
-## 8. Milestones
+## 9. Milestones
 
 | Step | Content | Done when |
 | --- | --- | --- |
 | M0 | L0 and L1 in the kernel | the tests in `test/XFAIL` pass |
-| M1 | L2 on gforth | `read` and `write` round-trip; a collection preserves live data |
+| M1a | event reader with explicit state (`lib/scheme/reader.irundykue`) | `test/scheme-reader` passes on gforth and agrees with an independent reference reader |
+| M1b | values, heap and collector (L2) on gforth | a collection preserves live data |
+| M1c | tree building, `read` and `write` | a round trip of the text of the standard examples |
 | M2 | L3: core forms, closures, tail calls, `call/cc` | 1e7 tail calls run in constant space; `ctak` is correct |
 | M3 | the needed subset of L4, and the experiment | G1 |
 | M4 | replay mode | G2; time per agent-step measured |
@@ -146,13 +206,13 @@ target; a native-code back end is reconsidered after the measurement in M4.
 M3 to M5 use a subset of the language. The implementation is not called
 R7RS-small before M6, because the report requires the whole base library.
 
-## 9. Where the files go
+## 10. Where the files go
 
 `Irundykue-syry` holds the implementation, the Scheme experiment and recorded
 data as plain text. Python stays in `zombiebubble-boids`, including the script
 that records random numbers and reference trajectories.
 
-## 10. Open decisions
+## 11. Open decisions
 
 - Whether 48-bit exact integers are enough, or bignums are wanted later.
 - Whether M0 or the gforth track starts first.
