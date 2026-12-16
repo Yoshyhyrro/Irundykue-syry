@@ -5,3 +5,6 @@ neuron
 # cap: the same reason. The expected output was checked against gforth, with a
 # stand-in for CO-EXECUTE, and against an independent calculation.
 cap
+# scheme-reader: the same reason. The expected output was checked against gforth and
+# against an independent reference reader.
+scheme-reader
