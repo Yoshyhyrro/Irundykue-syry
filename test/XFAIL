@@ -8,3 +8,6 @@ cap
 # scheme-reader: the same reason. The expected output was checked against gforth and
 # against an independent reference reader.
 scheme-reader
+# frontier: the same reason. The expected output was checked against numpy and a
+# model with collections.deque.
+frontier

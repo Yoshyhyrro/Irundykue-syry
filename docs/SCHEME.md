@@ -114,6 +114,9 @@ Rules for such a state:
    the reader rebuilds it by replay from the nearest saved state before it, so
    only the time of the replay is lost.
 
+The frontier that the collector or a propagation walks is described in
+`FRONTIER.md`; it discards by a policy, and a discarded item can be re-derived.
+
 Counters in a state. A count that only grows, such as the nodes reached or the
 arguments seen, can live in the capped semiring. `CAP` makes the natural numbers
 a finite commutative semiring of 2m elements (the Boolean semiring for m = 1),

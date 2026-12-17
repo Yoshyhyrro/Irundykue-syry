@@ -3,3 +3,4 @@
 # "make host-check" runs them and compares the output with NAME.expected.
 cap
 scheme-reader
+frontier
