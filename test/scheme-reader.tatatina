@@ -1,0 +1,129 @@
+\ SPDX-License-Identifier: MPL-2.0
+\ ==============================================================================
+\ scheme-reader.tatatina
+\ Irundykue-syry : event reader of Scheme text, with explicit state
+\ ==============================================================================
+\
+\ Status
+\   The words under test are in lib/scheme/reader.irundykue, which
+\   test/scheme-reader.needs lists. "make host-check" runs the test with gforth
+\   and compares the output with test/scheme-reader.expected. "make test" runs
+\   it in the kernel, where it is listed in test/XFAIL until the interpreter
+\   exists.
+\
+\ What is tested
+\   Each line of a trace is an event, followed by the state after it: d= is the
+\   depth, and h= is the head of the innermost open form: - none yet, * not an
+\   atom, or the atom. Then the depth limit, and the saving and restoring of
+\   the state: reading from any saved point must give what a complete reading
+\   gives from that point on.
+\
+\ Domain and errors
+\   See lib/scheme/reader.irundykue. The test prints numbers with . .
+
+: .HEAD ( -- )
+  RD-HEAD
+  DUP 0= IF DROP 2DROP ." -" EXIT THEN
+  2 = IF 2DROP ." *" EXIT THEN
+  TYPE ;
+
+: .EV ( ev -- )
+  DUP EV-EOF    = IF DROP ." EOF" EXIT THEN
+  DUP EV-ERROR  = IF DROP ." ERROR " RD-REASON 1 .R EXIT THEN
+  DUP EV-OPEN   = IF DROP ." OPEN "   RD-TEXT TYPE EXIT THEN
+  DUP EV-CLOSE  = IF DROP ." CLOSE"   EXIT THEN
+  DUP EV-ATOM   = IF DROP ." ATOM "   RD-TEXT TYPE EXIT THEN
+  DUP EV-STRING = IF DROP ." STRING " RD-TEXT TYPE EXIT THEN
+  DROP ." PREFIX " RD-TEXT TYPE ;
+
+: TRACE ( c-addr u -- )
+  RD-OPEN-INPUT
+  BEGIN
+    RD-NEXT
+    DUP .EV ."  d=" RD-DEPTH . ." h=" .HEAD CR
+    DUP EV-EOF = SWAP EV-ERROR = OR
+  UNTIL ;
+
+: CASE-TITLE ( c-addr u -- )  ." -- " TYPE CR ;
+
+: T-DEFINE   S" define" CASE-TITLE  S" (define (f x) x)" TRACE ;
+: T-FORM     S" form as head" CASE-TITLE  S" ((lambda (x) x) 1)" TRACE ;
+: T-PREFIX   S" prefixes" CASE-TITLE  S" ('f ,x ,@y `(z))" TRACE ;
+: T-SKIP     S" strings and comments" CASE-TITLE
+  S\" (a \"b (c\" ; ) x\n#| #| ) |# ) |# d)" TRACE ;
+: T-CHAR     S" characters" CASE-TITLE  S" (#\( #\) #\space x)" TRACE ;
+: T-VECTOR   S" vectors" CASE-TITLE  S" #(1 (2) #u8(3 4))" TRACE ;
+: T-EMPTY    S" empty" CASE-TITLE  S"   ; only a comment" TRACE ;
+: T-ERRORS   S" errors" CASE-TITLE
+  S" )" TRACE  S" (a" TRACE  S\" \"abc" TRACE  S" #| x" TRACE
+  S" #;a" TRACE  S" |a|" TRACE  S" (a ')" TRACE ;
+
+\ ------------------------------------------------------------------------------
+\ Depth limit: the depth is limited by RD-MAXDEPTH, not by the return stack.
+\ ------------------------------------------------------------------------------
+
+CREATE DBUF 1100 ALLOT
+
+: DEEP ( n -- )
+  DUP 0 DO [CHAR] ( DBUF I + C! LOOP
+  DBUF SWAP RD-OPEN-INPUT
+  0 BEGIN RD-NEXT EV-OPEN = WHILE 1+ REPEAT
+  ." opened " . ." depth " RD-DEPTH . ." reason " RD-REASON . CR ;
+
+: T-DEEP  S" depth limit" CASE-TITLE  1024 DEEP  1025 DEEP ;
+
+\ ------------------------------------------------------------------------------
+\ Saving and restoring: replay from every checkpoint.
+\ ------------------------------------------------------------------------------
+
+32 CONSTANT CHECKPOINTS
+64 CONSTANT SLOT                      \ cells of one saved state: depth up to 20
+CREATE SNAP CHECKPOINTS SLOT * CELLS ALLOT
+CREATE EHASH 256 CELLS ALLOT          \ a text of at most 256 events
+VARIABLE EVENTS
+
+\ A number that depends on the event and on the state after it.
+: EVENT-HASH ( ev -- h )
+  31 * RD-DEPTH + 31 *  RD-HEAD NIP NIP + 31 *  RD-TL @ + 31 *  RD-POSITION + ;
+
+: SNAP-ADDR ( k -- addr )  SLOT * CELLS SNAP + ;
+
+: LAST-EVENT? ( ev -- flag )  DUP EV-EOF = SWAP EV-ERROR = OR ;
+
+\ Read to the end. Record the hash of each event, and the state after each of
+\ the first CHECKPOINTS events.
+: RECORD ( c-addr u -- )
+  RD-OPEN-INPUT  0 EVENTS !
+  BEGIN
+    RD-NEXT
+    DUP EVENT-HASH  EVENTS @ CELLS EHASH + !
+    EVENTS @ CHECKPOINTS < IF EVENTS @ SNAP-ADDR RD-SAVE THEN
+    1 EVENTS +!
+    LAST-EVENT?
+  UNTIL ;
+
+\ Hash of the events from index k+1 to the end, as recorded.
+: RECORDED-TAIL ( k -- h )
+  0  EVENTS @ ROT 1+ ?DO 1000003 * I CELLS EHASH + @ + LOOP ;
+
+\ Hash of the events that reading gives from the state that was saved after k.
+: REPLAYED-TAIL ( k -- h )
+  SNAP-ADDR RD-RESTORE
+  0 BEGIN
+    RD-NEXT DUP EVENT-HASH  ROT 1000003 * +  SWAP LAST-EVENT?
+  UNTIL ;
+
+: REPLAY-CHECK ( c-addr u -- )
+  RECORD
+  EVENTS @ 1- CHECKPOINTS MIN
+  DUP 0 ?DO
+    I REPLAYED-TAIL  I RECORDED-TAIL <> IF ." replay differs after event " I . CR THEN
+  LOOP
+  ." replayed from " . ." checkpoints of " EVENTS @ . ." events" CR ;
+
+: T-REPLAY  S" replay from saved states" CASE-TITLE
+  S\" (define (f x) ('a #(1 \"s\" #\\() ,@y)) ; c\n#| z |# (g))" REPLAY-CHECK
+  S" (a (b ')" REPLAY-CHECK
+  S" " REPLAY-CHECK ;
+
+T-DEFINE T-FORM T-PREFIX T-SKIP T-CHAR T-VECTOR T-EMPTY T-ERRORS T-DEEP T-REPLAY

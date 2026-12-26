@@ -1,0 +1,64 @@
+\ SPDX-License-Identifier: MPL-2.0
+\ ==============================================================================
+\ capaff.irundykue
+\ Irundykue-syry : Capped affine maps (summary of a word of types)
+\ ==============================================================================
+\
+\ A summary is a pair ( a b ) of capped numbers that stands for the affine map
+\ x -> a*x + b. Summaries compose, the composition is associative, ( 1 0 ) is
+\ its identity, and the order of the letters is kept. A letter t stands for
+\ x -> 4x + t, so that a word of k letters has a = 4^k and b = the radix-4
+\ number formed by the letters, both capped.
+\
+\ With m = 4^L + 1, different words of at most L letters have different
+\ summaries, and the size bit of a is set exactly for longer words:
+\
+\   m  m a1 b1 a2 b2 AFF*  DROP CAPPED-BIG?      ( -- flag )
+\
+\ With m = 4^L this does not hold: two different words can give the same
+\ summary. For paths of at most 15 arrows, use m = 4^15 + 1 = 1073741825.
+\
+\ Needs lib/cap.irundykue (CAP and CAPPED-BIG?).
+\
+\ Domain and errors
+\   Precondition: 3 <= m <= 2^31, 0 <= t <= 3, and a1 b1 a2 b2 are capped
+\   numbers of the same m. Then every component is below 2^32, so that
+\   a1*b2 + b1 is below 2^64 and nothing wraps around.
+\   The words do not check the precondition. Outside it the results are wrong
+\   without any THROW; m = 0 throws -10 in CAP.
+\
+\ Types
+\   Typed model: src/Irundykue/CapAff.idr. Both cells of a summary are Exact.
+\   The proofs of separation are in CapAff.agda of the upstream repository
+\   (hatsu-yakitori).
+\
+\ Status
+\   The interpreter does not load this file yet, and test/ has no test for it.
+
+\ ------------------------------------------------------------------------------
+\ 1. Words
+\ ------------------------------------------------------------------------------
+
+\ The summary of the empty word.
+\ Stack: ( -- a b )
+: AFF-UNIT
+  1 0
+;
+
+\ The summary of the one-letter word t.
+\ Stack: ( t -- a b )
+: AFF-GEN
+  4 SWAP
+;
+
+\ Composition: the word of ( a1 b1 ) followed by the word of ( a2 b2 ).
+\ a = cap m (a1*a2), b = cap m (a1*b2 + b1)
+\ Stack: ( m a1 b1 a2 b2 -- a b )
+: AFF*
+  >R >R                 \ ( m a1 b1 )           R: b2 a2
+  OVER R> * >R          \ ( m a1 b1 )           R: b2 a1*a2
+  SWAP R> SWAP          \ ( m b1 a1*a2 a1 )     R: b2
+  R> * ROT +            \ ( m a1*a2 a1*b2+b1 )
+  >R OVER SWAP CAP      \ ( m a )               R: a1*b2+b1
+  SWAP R> CAP           \ ( a b )
+;

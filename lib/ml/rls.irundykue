@@ -1,0 +1,97 @@
+\ SPDX-License-Identifier: MPL-2.0
+\ ==============================================================================
+\ ml/rls.irundykue
+\ Irundykue-syry : recursive least squares for the readout, in fixed point
+\ ==============================================================================
+\
+\ Adapts the readout beta of lib/ml/esn.irundykue to a device, sample by sample. With
+\ no forgetting, the estimate after any samples is the minimiser of
+\
+\     sum (u - phi . beta)^2 + tau * |beta - beta0|^2 ,
+\
+\ with beta0 the readout before the first sample and tau = 1 / p0.
+\
+\ One step, for the features phi of the current sample (ESN-STEP) and the target u:
+\
+\     V = P phi        denom = 1 + phi . V       inv = 1 / denom       K = V inv
+\     e = u - beta . phi (with the beta before the update)
+\     beta = beta + K e        P = P - K V'     (upper triangle, then mirrored)
+\
+\ Formats: phi as used here Q20 (a copy of the features); P Q27 (|P| < 16, so
+\ tau > 1/16); V Q23; denom Q19; inv Q30; K Q28; beta Q24; u and e Q28. The error is
+\ rounded to Q24 before it multiplies K, so that every shift stays below 32.
+\
+\ The covariance P is d * d cells with d = n + 2 (41 KiB for n = 100 in 32-bit cells).
+\ RLS-UPDATE writes the new readout into the array that ESN-USE was given.
+\
+\ Domain and errors
+\   Needs lib/ml/fixed.irundykue and lib/ml/esn.irundykue (ESN-USE first). RLS-ALLOT
+\   reserves the arrays in the dictionary. Nothing saturates and no THROW code is
+\   raised; docs/ML.md gives the ranges that were observed.
+\
+\ Status
+\   The interpreter does not load this file yet. test/esn-fixed.tatatina tests it on a
+\   host Forth (gforth).
+
+27 CONSTANT RLS-PF
+RLS-PF 3 - CONSTANT RLS-VSHIFT       \ Q(PF+20) -> Q23
+51 RLS-PF - CONSTANT RLS-PSHIFT      \ Q51 -> Q(PF)
+
+VARIABLE R-D  VARIABLE R-P  VARIABLE R-V  VARIABLE R-K  VARIABLE R-PR
+
+: RLS-ALLOT ( -- )
+  E-N @ 2 + R-D !
+  ALIGN HERE R-P !   R-D @ DUP * CELLS ALLOT
+  HERE R-V !         R-D @ CELLS ALLOT
+  HERE R-K !         R-D @ CELLS ALLOT
+  HERE R-PR !        R-D @ CELLS ALLOT ;
+
+: R-P@ ( i j -- addr )  SWAP R-D @ * + CELLS R-P @ + ;
+
+\ P = p0 * identity, with p0 in Q27 (p0 = 2^27 / tau).
+: RLS-RESET ( p0 -- )
+  R-D @ 0 ?DO
+    R-D @ 0 ?DO  0  J I R-P@ !  LOOP
+    DUP  I I R-P@ !
+  LOOP DROP ;
+
+\ The features as used here, Q20.
+: RLS-PREP ( -- )
+  R-D @ 0 ?DO  I ESN-PHI @ 8 RSHR  I CELLS R-PR @ + !  LOOP ;
+
+\ V = P phi
+: RLS-V ( -- )
+  R-D @ 0 ?DO
+    0 0  R-D @ 0 ?DO  J I R-P@ @  I CELLS R-PR @ + @  MAC  LOOP
+    RLS-VSHIFT ROUND>>  I CELLS R-V @ + !
+  LOOP ;
+
+\ 1 + phi . V, in Q19
+: RLS-DENOM ( -- denom )
+  0 0  R-D @ 0 ?DO  I CELLS R-PR @ + @  I CELLS R-V @ + @  MAC  LOOP
+  24 ROUND>>  1 19 LSHIFT + ;
+
+\ K = V / denom
+: RLS-GAIN ( denom -- )
+  RECIP
+  R-D @ 0 ?DO  I CELLS R-V @ + @  OVER 25 MULSHIFT  I CELLS R-K @ + !  LOOP  DROP ;
+
+\ beta = beta + K e, with e = target - beta . phi
+: RLS-BETA ( target -- )
+  READOUT -  4 RSHR
+  R-D @ 0 ?DO  I CELLS R-K @ + @  OVER 28 MULSHIFT  I CELLS E-BETA @ + +!  LOOP  DROP ;
+
+\ P = P - K V', for j >= i, and the mirror image
+: RLS-P ( -- )
+  R-D @ 0 ?DO
+    R-D @ I ?DO
+      J CELLS R-K @ + @  I CELLS R-V @ + @  RLS-PSHIFT MULSHIFT
+      J I R-P@ DUP @ ROT -
+      DUP I J R-P@ !
+      SWAP !
+    LOOP
+  LOOP ;
+
+\ One sample: the features are those of the last ESN-STEP, target is u in Q28.
+: RLS-UPDATE ( target -- )
+  RLS-PREP  RLS-V  RLS-DENOM RLS-GAIN  RLS-BETA  RLS-P ;

@@ -1,0 +1,59 @@
+\ SPDX-License-Identifier: MPL-2.0
+\ ==============================================================================
+\ ml/fixed.irundykue
+\ Irundykue-syry : fixed-point arithmetic with exact double-cell products
+\ ==============================================================================
+\
+\ A number with f fractional bits is the integer x, standing for x / 2^f. A product
+\ is computed exactly in a double cell (M*), sums of products are kept in a double
+\ cell (D+), and the result is rounded once: half is added and the double is shifted
+\ right. The results do not depend on the width of the cell as long as the stored
+\ values and the final results fit in it, so the same source is meant for a 64-bit
+\ and for a 32-bit Forth. The shifts must be smaller than the width of the cell, that
+\ is, at most 31.
+\
+\ Rounding is half up (towards plus infinity), and the shift is arithmetic.
+\
+\ Domain and errors
+\   A result that does not fit in a cell wraps around like any other cell. No word
+\   saturates or raises a THROW code, except that FX>DAC limits its result to the
+\   range of the converter.
+\
+\ Status
+\   The interpreter does not load this file yet. test/esn-fixed.tatatina tests it on a
+\   host Forth (gforth).
+
+1 CELLS 8 * CONSTANT CELL-BITS
+
+\ Low cell of a double shifted right by s bits, 1 <= s < CELL-BITS. If the shifted
+\ value fits in a cell, this is that value.
+: D>>LOW ( lo hi s -- r )
+  >R  SWAP R@ RSHIFT  SWAP  CELL-BITS R> - LSHIFT  OR ;
+
+\ Add 2^(s-1) to the double, then shift it right by s.
+: ROUND>> ( lo hi s -- r )
+  DUP >R  1 SWAP 1- LSHIFT  S>D  D+  R> D>>LOW ;
+
+\ A cell rounded and shifted right by s.
+: RSHR ( x s -- r )  >R S>D R> ROUND>> ;
+
+\ Add the exact product of a and b to a double accumulator.
+: MAC ( lo hi a b -- lo' hi' )  M* D+ ;
+
+\ The product of a and b, rounded and shifted right by s.
+: MULSHIFT ( a b s -- r )  >R M* R> ROUND>> ;
+
+\ round(2^49 / denom), for denom >= 2^19, so that the result fits in 31 bits.
+: RECIP ( denom -- inv )
+  >R  1 24 LSHIFT  1 25 LSHIFT M*  R@ 2/ S>D D+  R> UM/MOD NIP ;
+
+\ Integer interfaces of the converters: a 12-bit ADC count and a 10-bit DAC code,
+\ from and to Q28.
+\ floor((count * 2^28 + 2047) / 4095)
+: ADC>FX ( count -- x )  1 28 LSHIFT M*  2047 S>D D+  4095 SM/REM NIP ;
+
+\ floor((code * 2^28 + 511) / 1023)
+: DAC>FX ( code -- x )  1 28 LSHIFT M*  511 S>D D+  1023 SM/REM NIP ;
+
+\ round(x * 1023 / 2^28), limited to 0..1023
+: FX>DAC ( x -- code )  1023 M*  28 ROUND>>  0 MAX 1023 MIN ;

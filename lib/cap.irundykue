@@ -25,6 +25,13 @@
 \     x mod M + M is at most x, so it always fits in a cell: the final + does
 \     not wrap around, and -11 never arises.
 \
+\ Types
+\   Each word has a typed model in src/Irundykue/Capped.idr. A capped number has an
+\   index that says whether its size is exact: Exact (cap x = y) or Approx (x = y + k * m,
+\   without the guard m <= y of the shift x ~ x + m, so that a small y may stand for a
+\   large x). The index is a type. The words below do not store it, and the interpreter
+\   does not check it; the Idris compiler checks the model.
+\
 \ Status
 \   The interpreter does not load this file yet. The words are tested by
 \   test/cap.tatatina, which lists this file in test/cap.needs. "make host-check"
@@ -44,6 +51,7 @@
 
 \ cap, as above. M = 0 throws -10.
 \ Stack: ( m x -- y )
+\ Type:  x is a true number (Plain), and y is Capped m Exact (CapI in Capped.idr).
 : CAP
   2DUP SWAP U<          \ ( m x flag ), flag is true when x < m
   IF
@@ -55,6 +63,11 @@
 
 \ The size bit: true when x >= m.
 \ Stack: ( m x -- flag )
+\ Type:  on a capped number y of the modulus m (BigI), the flag is as exact as y.
+\        Exact:  the flag is true exactly when the true number is >= m.
+\        Approx: a true flag still means that the true number is >= m; a false flag
+\                means nothing, and the flag cannot be used as a number.
+\        On a true number x (BigPlain) the flag is Exact.
 : CAPPED-BIG?
   SWAP U< 0=
 ;

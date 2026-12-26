@@ -1,0 +1,85 @@
+-- define
+OPEN ( d=1 h=-
+ATOM define d=1 h=define
+OPEN ( d=2 h=-
+ATOM f d=2 h=f
+ATOM x d=2 h=f
+CLOSE d=1 h=define
+ATOM x d=1 h=define
+CLOSE d=0 h=-
+EOF d=0 h=-
+-- form as head
+OPEN ( d=1 h=-
+OPEN ( d=2 h=-
+ATOM lambda d=2 h=lambda
+OPEN ( d=3 h=-
+ATOM x d=3 h=x
+CLOSE d=2 h=lambda
+ATOM x d=2 h=lambda
+CLOSE d=1 h=*
+ATOM 1 d=1 h=*
+CLOSE d=0 h=-
+EOF d=0 h=-
+-- prefixes
+OPEN ( d=1 h=-
+PREFIX ' d=1 h=-
+ATOM f d=1 h=*
+PREFIX , d=1 h=*
+ATOM x d=1 h=*
+PREFIX ,@ d=1 h=*
+ATOM y d=1 h=*
+PREFIX ` d=1 h=*
+OPEN ( d=2 h=-
+ATOM z d=2 h=z
+CLOSE d=1 h=*
+CLOSE d=0 h=-
+EOF d=0 h=-
+-- strings and comments
+OPEN ( d=1 h=-
+ATOM a d=1 h=a
+STRING b (c d=1 h=a
+ATOM d d=1 h=a
+CLOSE d=0 h=-
+EOF d=0 h=-
+-- characters
+OPEN ( d=1 h=-
+ATOM #\( d=1 h=#\(
+ATOM #\) d=1 h=#\(
+ATOM #\space d=1 h=#\(
+ATOM x d=1 h=#\(
+CLOSE d=0 h=-
+EOF d=0 h=-
+-- vectors
+OPEN #( d=1 h=-
+ATOM 1 d=1 h=1
+OPEN ( d=2 h=-
+ATOM 2 d=2 h=2
+CLOSE d=1 h=1
+OPEN #u8( d=2 h=-
+ATOM 3 d=2 h=3
+ATOM 4 d=2 h=3
+CLOSE d=1 h=1
+CLOSE d=0 h=-
+EOF d=0 h=-
+-- empty
+EOF d=0 h=-
+-- errors
+ERROR 1 d=0 h=-
+OPEN ( d=1 h=-
+ATOM a d=1 h=a
+ERROR 5 d=1 h=a
+ERROR 3 d=0 h=-
+ERROR 4 d=0 h=-
+ERROR 6 d=0 h=-
+ERROR 6 d=0 h=-
+OPEN ( d=1 h=-
+ATOM a d=1 h=a
+PREFIX ' d=1 h=a
+ERROR 7 d=1 h=a
+-- depth limit
+opened 1024 depth 1024 reason 5
+opened 1024 depth 1024 reason 2
+-- replay from saved states
+replayed from 21 checkpoints of 22 events
+replayed from 5 checkpoints of 6 events
+replayed from 0 checkpoints of 1 events

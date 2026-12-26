@@ -1,0 +1,63 @@
+\ SPDX-License-Identifier: MPL-2.0
+\ ==============================================================================
+\ taps.irundykue
+\ Irundykue-syry : turning a table of weights into code
+\ ==============================================================================
+\
+\ TAPS reads k weights and the name of a new word, and defines that word with
+\ the weights built into its code. The new word  name ( fr -- y )  takes a
+\ frontier that holds a window and returns
+\
+\     y = w0 * (the newest item) + w1 * (the next newest) + ...
+\
+\ which is a convolution at one position. The window is read with FR-PEEK, so
+\ the edges of a convolution are the empty and the full states of the frontier:
+\ a window that is not full reads as zero padding, and a window that was filled
+\ beforehand gives any other padding (see docs/FRONTIER.md).
+\
+\ Weights that are 0 give no code, and a weight of 1 gives no multiplication.
+\ Every use of TAPS makes a word of its own, so the same macro serves any table;
+\ nothing is read from memory when the word runs, apart from the window.
+\
+\   1 2 1 3 TAPS smooth      \ smooth ( fr -- y )
+\
+\ DOT-TAPS computes the same sum from the weights of the last use of TAPS, as a
+\ loop. It is the reference for the generated code.
+\
+\ Needs lib/frontier.irundykue.
+\
+\ Domain and errors
+\   At most TAPS-MAX weights. The words do not check this, and raise no THROW
+\   code. The weights and the products are cells that wrap like any other cell.
+\
+\ Status
+\   The interpreter does not load this file yet. test/frontier.tatatina tests it
+\   on a host Forth (gforth).
+
+32 CONSTANT TAPS-MAX
+CREATE TAPS-W TAPS-MAX CELLS ALLOT
+VARIABLE TAPS-K
+
+\ Compile  w * (the j-th newest item)  and the addition, into the word that is
+\ being defined. The frontier is on the return stack there.
+: TAPS-TERM ( j w -- )
+  DUP 0= IF 2DROP EXIT THEN
+  SWAP POSTPONE LITERAL POSTPONE R@ POSTPONE FR-PEEK
+  DUP 1 = IF DROP ELSE POSTPONE LITERAL POSTPONE * THEN
+  POSTPONE + ;
+
+\ Define  name ( fr -- y )  from the weights in TAPS-W.
+: TAPS-BUILD ( "name" -- )
+  :  POSTPONE >R  0 POSTPONE LITERAL
+  TAPS-K @ 0 ?DO I TAPS-W I CELLS + @ TAPS-TERM LOOP
+  POSTPONE R> POSTPONE DROP  POSTPONE ; ;
+
+\ w0 ... w(k-1) k "name" --
+: TAPS ( w0 ... wk-1 k "name" -- )
+  DUP TAPS-K !
+  0 ?DO TAPS-K @ 1- I - CELLS TAPS-W + ! LOOP
+  TAPS-BUILD ;
+
+\ The same sum as a loop over the weights of the last TAPS.
+: DOT-TAPS ( fr -- y )
+  0 SWAP TAPS-K @ 0 ?DO I OVER FR-PEEK I CELLS TAPS-W + @ * ROT + SWAP LOOP DROP ;

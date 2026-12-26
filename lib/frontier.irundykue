@@ -1,0 +1,135 @@
+\ SPDX-License-Identifier: MPL-2.0
+\ ==============================================================================
+\ frontier.irundykue
+\ Irundykue-syry : a bounded double-ended queue, used as a frontier or a window
+\ ==============================================================================
+\
+\ One structure serves as a stack at one end and as a queue at the other:
+\
+\   bottom  the end that receives new items; FR-POP takes the newest (stack)
+\   top     the end of the oldest item;      FR-STEAL takes the oldest (queue)
+\
+\ The mode is decided by which word takes the item, not by a key. This is the
+\ deque of work stealing: the owner pushes and pops at the bottom, and others
+\ steal from the top.
+\
+\ The capacity is fixed when the frontier is created. When a push finds it full,
+\ an item is discarded, and the policy says which one:
+\
+\   FR-REFUSE  the new item is discarded (the default)
+\   FR-EVICT   the oldest item is discarded and the new one stored; the frontier
+\              then holds the last cap items, which is a sliding window
+\
+\ Nothing is lost silently. FR-PUSH returns true when an item was discarded,
+\ FR-DROPPED counts them, and a hook set with FR-ON-DROP receives each discarded
+\ item, so that the caller can keep it as a residue and re-derive the work later.
+\
+\ Reading a window: FR-PEEK gives the j-th newest item, and 0 beyond the items
+\ that are there. A window that is not yet full therefore reads as if padded with
+\ zeros; filling it first with FR-CHARGE gives other paddings.
+\
+\ Domain and errors
+\   Single owner: nothing here is safe against concurrent use. The capacity is at
+\   least 1; the words do not check it. They raise no THROW code. A throwing
+\   variant would need two dialect codes (see docs/FRONTIER.md).
+\
+\ Status
+\   The interpreter does not load this file yet. test/frontier.tatatina tests it
+\   on a host Forth (gforth).
+
+\ ------------------------------------------------------------------------------
+\ 1. Layout
+\ ------------------------------------------------------------------------------
+
+\ Cells of a frontier: capacity, index of the oldest item, number of items,
+\ policy (0 refuse, 1 evict), hook (0 for none), number discarded, then the ring.
+6 CONSTANT FR-HEADER
+
+\ Create a frontier of cap items.  name ( -- fr )
+: FRONTIER ( cap "name" -- )
+  CREATE  DUP ,  0 ,  0 ,  0 ,  0 ,  0 ,  CELLS ALLOT ;
+
+: FR-H ( fr -- addr )       CELL+ ;
+: FR-N ( fr -- addr )       2 CELLS + ;
+: FR-POLICY ( fr -- addr )  3 CELLS + ;
+: FR-HOOK ( fr -- addr )    4 CELLS + ;
+: FR-LOST ( fr -- addr )    5 CELLS + ;
+
+\ The cell of the ring for index i, taken modulo the capacity.
+: FR-SLOT ( i fr -- addr )
+  SWAP OVER @ MOD CELLS  SWAP FR-HEADER CELLS + + ;
+
+: FR-NEXT ( i fr -- j )  SWAP 1+ SWAP @ MOD ;
+
+\ ------------------------------------------------------------------------------
+\ 2. State and policy
+\ ------------------------------------------------------------------------------
+
+: FR-CAP ( fr -- n )      @ ;
+: FR-COUNT ( fr -- n )    FR-N @ ;
+: FR-FULL? ( fr -- flag )  DUP FR-COUNT SWAP FR-CAP = ;
+: FR-EMPTY? ( fr -- flag ) FR-COUNT 0= ;
+: FR-DROPPED ( fr -- n )  FR-LOST @ ;
+
+: FR-CLEAR ( fr -- )  0 OVER FR-N !  0 SWAP FR-H ! ;
+: FR-REFUSE ( fr -- )  0 SWAP FR-POLICY ! ;
+: FR-EVICT ( fr -- )   1 SWAP FR-POLICY ! ;
+
+\ The hook is an execution token with the stack effect ( x -- ).
+: FR-ON-DROP ( xt fr -- )  FR-HOOK ! ;
+
+\ ------------------------------------------------------------------------------
+\ 3. Taking and storing
+\ ------------------------------------------------------------------------------
+
+\ The oldest item. The frontier must not be empty.
+: FR-TAKE-TOP ( fr -- x )
+  DUP FR-H @ OVER FR-SLOT @
+  OVER DUP FR-H @ SWAP FR-NEXT
+  2 PICK FR-H !
+  -1 ROT FR-N +! ;
+
+\ The newest item. The frontier must not be empty.
+: FR-TAKE-BOTTOM ( fr -- x )
+  DUP FR-COUNT 1- OVER FR-H @ + OVER FR-SLOT @
+  -1 ROT FR-N +! ;
+
+\ Append at the bottom. The frontier must not be full.
+: FR-STORE ( x fr -- )
+  DUP >R  DUP FR-COUNT OVER FR-H @ + SWAP FR-SLOT !  1 R> FR-N +! ;
+
+\ Count and hand over a discarded item.
+: FR-LOSE ( x fr -- )
+  1 OVER FR-LOST +!  FR-HOOK @ ?DUP IF EXECUTE ELSE DROP THEN ;
+
+\ ------------------------------------------------------------------------------
+\ 4. The words of the two ends
+\ ------------------------------------------------------------------------------
+
+\ Add an item at the bottom. True if an item was discarded.
+: FR-PUSH ( x fr -- flag )
+  DUP FR-FULL? 0= IF FR-STORE 0 EXIT THEN
+  DUP FR-POLICY @ IF
+    DUP DUP FR-TAKE-TOP SWAP FR-LOSE
+    FR-STORE -1 EXIT
+  THEN
+  FR-LOSE -1 ;
+
+\ The newest item (stack). Flag true if there was one, else x is 0.
+: FR-POP ( fr -- x flag )
+  DUP FR-EMPTY? IF DROP 0 0 EXIT THEN
+  FR-TAKE-BOTTOM -1 ;
+
+\ The oldest item (queue). Flag true if there was one, else x is 0.
+: FR-STEAL ( fr -- x flag )
+  DUP FR-EMPTY? IF DROP 0 0 EXIT THEN
+  FR-TAKE-TOP -1 ;
+
+\ The j-th newest item, counting from 0; 0 if there is no such item.
+: FR-PEEK ( j fr -- x )
+  2DUP FR-COUNT U< 0= IF 2DROP 0 EXIT THEN
+  DUP FR-COUNT 1- ROT - OVER FR-H @ + SWAP FR-SLOT @ ;
+
+\ Add x n times; the discarded ones are counted as usual.
+: FR-CHARGE ( x n fr -- )
+  SWAP 0 ?DO OVER OVER FR-PUSH DROP LOOP 2DROP ;
