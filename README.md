@@ -412,14 +412,22 @@ src/arch/aarch64/linker.ld            Memory map for the QEMU virt machine
 lib/errors.irundykue                  Names, range predicates and messages of the THROW codes
 lib/cap.irundykue                     Capped numbers: UMOD, CAP and CAPPED-BIG? (size bit and residue)
 lib/capaff.irundykue                  Capped affine summaries of words of types (needs cap.irundykue)
+lib/frontier.irundykue                Bounded double-ended queue, also used as a window
+lib/taps.irundykue                    Macro that turns a table of weights into code (needs frontier.irundykue)
+lib/scheme/reader.irundykue           Event reader of Scheme text with explicit state
+lib/ml/                               Fixed-point echo state network and recursive least squares
 generated/                            Output of irundykue-gen (git-ignored)
 .cache/                               Build cache of the manifest generator (git-ignored)
 docs/EXCEPTIONS.md                    THROW codes of the dialect (scope v1)
 docs/ARITHMETIC.md                    Arithmetic of the dialect (wraparound, checked operations)
 docs/NANDUTI.md                       Specification of the .nanduti dialect
 docs/REFERENCES.md                    Design background and upstream correspondence
+docs/SCHEME.md                        Design of an R7RS-small implementation in the dialect
+docs/FRONTIER.md                      The frontier, its use as a window, and TAPS
+docs/ML.md                            The words of lib/ml: formats, evidence and limits
 test/                                 Golden-output tests: NAME.tatatina, NAME.expected, NAME.needs, XFAIL, HOST
 test/gforth-shim.4th                  Stand-in for CO-EXECUTE on gforth (host-check only)
+test/data/                            Generated model and input streams of the esn-fixed test
 ```
 
 ## Continuous integration

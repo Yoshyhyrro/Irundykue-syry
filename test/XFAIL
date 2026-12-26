@@ -11,3 +11,6 @@ scheme-reader
 # frontier: the same reason. The expected output was checked against numpy and a
 # model with collections.deque.
 frontier
+# esn-fixed: the same reason. The expected output comes from an integer model in
+# Python and was reproduced by gforth.
+esn-fixed

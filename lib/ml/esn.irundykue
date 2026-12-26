@@ -1,0 +1,91 @@
+\ SPDX-License-Identifier: MPL-2.0
+\ ==============================================================================
+\ ml/esn.irundykue
+\ Irundykue-syry : echo state network inference in fixed point
+\ ==============================================================================
+\
+\ The state of a leaky reservoir of n units,
+\
+\     x <- x + a * (tanh(W x + w_in * y + b_in) - x)
+\
+\ and a linear readout of the features phi = [x, y, 1] with the weights beta.
+\ W is sparse (compressed rows). tanh is a table of 513 entries on [-4, 4) with linear
+\ interpolation. Formats: x, y, phi, W, w_in, b_in, the leak and the table are Q28;
+\ beta is Q24; the output is Q28. All sums are exact in a double cell.
+\
+\ The model is data: the word that sets it up takes the addresses of its arrays,
+\ which a generated file defines (see test/data/esn100.irundykue):
+\
+\     MODEL-N MODEL-PTR MODEL-COL MODEL-VAL MODEL-WIN MODEL-BIN MODEL-TANH MODEL-BETA
+\     MODEL-LEAK ESN-USE
+\
+\ The input at step k is y[k + h], the measurement h steps ahead (the look-ahead of
+\ the model); feeding it is the caller's task, as is resetting the state to 0 (ESN-RESET)
+\ at the start of an episode.
+\
+\ Domain and errors
+\   Needs lib/ml/fixed.irundykue. The words do not check their arguments and raise no
+\   THROW code. ESN-USE reserves the state and the features in the dictionary.
+\
+\ Status
+\   The interpreter does not load this file yet. test/esn-fixed.tatatina tests it on a
+\   host Forth (gforth).
+
+VARIABLE E-N    VARIABLE E-PTR  VARIABLE E-COL  VARIABLE E-VAL   VARIABLE E-WIN
+VARIABLE E-BIN  VARIABLE E-TANH VARIABLE E-BETA VARIABLE E-LEAK
+VARIABLE E-X    VARIABLE E-XN   VARIABLE E-PHI
+VARIABLE E-Y    VARIABLE E-I
+
+: ESN-USE ( n ptr col val win bin tanh beta leak -- )
+  E-LEAK !  E-BETA !  E-TANH !  E-BIN !  E-WIN !  E-VAL !  E-COL !  E-PTR !  E-N !
+  ALIGN HERE E-X !    E-N @ CELLS ALLOT
+  HERE E-XN !         E-N @ CELLS ALLOT
+  HERE E-PHI !        E-N @ 2 + CELLS ALLOT ;
+
+: ESN-X ( i -- addr )    CELLS E-X @ + ;
+: ESN-PHI ( i -- addr )  CELLS E-PHI @ + ;
+
+: ESN-RESET ( -- )  E-N @ 0 ?DO  0 I ESN-X !  LOOP ;
+
+\ 4.0 in Q28
+1 30 LSHIFT CONSTANT TANH-LIM
+
+\ tanh of p (Q28) from the table, with linear interpolation; p is limited to [-4, 4).
+\ In a 32-bit cell the shifted argument is an unsigned number below 2^31.
+: TANH-FX ( p -- t )
+  TANH-LIM NEGATE MAX  TANH-LIM 1- MIN  TANH-LIM +
+  DUP 22 RSHIFT  SWAP 1 22 LSHIFT 1- AND
+  SWAP CELLS E-TANH @ +  DUP @ SWAP CELL+ @ OVER -
+  ROT 22 MULSHIFT + ;
+
+\ The sum for unit i: b_in * 2^28 + w_in * y + the products of the row of W with x.
+: ROW-ACC ( i -- lo hi )
+  E-I !
+  E-I @ CELLS E-BIN @ + @  1 28 LSHIFT M*
+  E-I @ CELLS E-WIN @ + @  E-Y @ MAC
+  E-I @ CELLS E-PTR @ + DUP @ SWAP CELL+ @ SWAP
+  ?DO  I CELLS E-VAL @ + @  I CELLS E-COL @ + @ CELLS E-X @ + @  MAC  LOOP ;
+
+\ The new state of unit i.
+: ROW-NEXT ( i -- x' )
+  DUP >R  ROW-ACC 28 ROUND>> TANH-FX
+  R> ESN-X @  TUCK -  E-LEAK @ SWAP 28 MULSHIFT  + ;
+
+\ All new states from the old ones and the input y (Q28).
+: ESN-NEXT ( y -- )
+  E-Y !
+  E-N @ 0 ?DO  I ROW-NEXT  I CELLS E-XN @ + !  LOOP
+  E-N @ 0 ?DO  I CELLS E-XN @ + @  I ESN-X !  LOOP ;
+
+\ phi = [x, y, 1.0]
+: ESN-FEATURES ( -- )
+  E-N @ 0 ?DO  I ESN-X @  I ESN-PHI !  LOOP
+  E-Y @ E-N @ ESN-PHI !
+  1 28 LSHIFT E-N @ 1+ ESN-PHI ! ;
+
+\ One step with the input y (Q28): the new state and the features.
+: ESN-STEP ( y -- )  ESN-NEXT ESN-FEATURES ;
+
+\ The output (Q28) for the current features: beta . phi.
+: READOUT ( -- u )
+  0 0  E-N @ 2 + 0 ?DO  I CELLS E-BETA @ + @  I ESN-PHI @  MAC  LOOP  24 ROUND>> ;

@@ -1,0 +1,7 @@
+# Files that the test needs, one path per line, relative to the repository root.
+# The runner inserts them, in this order, before the test itself.
+lib/ml/fixed.irundykue
+lib/ml/esn.irundykue
+lib/ml/rls.irundykue
+test/data/esn100.irundykue
+test/data/esn100-stream.irundykue
